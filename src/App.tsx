@@ -52,6 +52,7 @@ import {
   syncWithApiSync,
 } from './storage';
 import { evaluateProject } from './engine/dependencies';
+import { migrateProjectStatuses } from './engine/migration';
 import { evaluateProjectSchedule } from './engine/schedule';
 import {
   buildUpdatedWorkbookBuffer,
@@ -177,18 +178,20 @@ export default function App() {
         const pendingSync = await getPendingCloudSync();
         if (mounted) setPendingCloudSyncState(pendingSync);
 
-        // Ensure older saved projects have plannedStart/plannedFinish mapping keys gracefully
-        loadedProjects = loadedProjects.map((p) => ({
-          ...p,
-          setup: {
-            ...p.setup,
-            mapping: {
-              ...p.setup.mapping,
-              plannedStart: p.setup.mapping.plannedStart || 'Planned Start',
-              plannedFinish: p.setup.mapping.plannedFinish || 'Planned Finish',
+        // Migrate legacy statuses idempotently & ensure plannedStart/plannedFinish mapping keys
+        loadedProjects = loadedProjects.map((p) =>
+          migrateProjectStatuses({
+            ...p,
+            setup: {
+              ...p.setup,
+              mapping: {
+                ...p.setup.mapping,
+                plannedStart: p.setup.mapping.plannedStart || 'Planned Start',
+                plannedFinish: p.setup.mapping.plannedFinish || 'Planned Finish',
+              },
             },
-          },
-        }));
+          })
+        );
 
         if (!mounted) return;
         setProjects(loadedProjects);

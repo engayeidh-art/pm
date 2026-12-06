@@ -77,6 +77,7 @@ export interface StatusDefinition {
   label: string;
   shortLabel: string;
   order: number;
+  aliases?: string[];
 }
 
 export interface ProjectSetup {
@@ -110,6 +111,7 @@ export interface ComponentTest {
   reviewCode: ReviewCode;
   testDate: string;
   note: string;
+  subStatus?: string;
   updatedAt?: string;
   history: TestHistoryEntry[];
 }

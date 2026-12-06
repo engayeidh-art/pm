@@ -141,6 +141,7 @@ export function SystemTreeView({
   const [editReview, setEditReview] = useState<ReviewCode>('');
   const [editDate, setEditDate] = useState('');
   const [editNote, setEditNote] = useState('');
+  const [noteError, setNoteError] = useState<string | null>(null);
 
   // Add Component form state
   const [newCompCode, setNewCompCode] = useState('');
@@ -323,14 +324,15 @@ export function SystemTreeView({
     setStageFilter('all');
   };
 
-  const openEditor = (component: ComponentItem, test: ComponentTest) => {
+  const openEditor = (component: ComponentItem, test: ComponentTest, presetStatus?: TestStatus) => {
     setActiveHighlightId(component.id);
     setActiveEditor({ component, test });
-    setEditStatus(test.status);
+    setEditStatus(presetStatus ?? test.status);
     setEditWir(test.wirNumber);
     setEditReview(test.reviewCode);
     setEditDate(test.testDate || new Date().toISOString().slice(0, 10));
     setEditNote(test.note);
+    setNoteError(null);
   };
 
   const handleTestTap = (component: ComponentItem, test: ComponentTest) => {
@@ -346,29 +348,32 @@ export function SystemTreeView({
     openEditor(component, test);
   };
 
-  const handleQuickAdvance = (
+  const handleQuickStatusSet = (
     e: React.MouseEvent,
     component: ComponentItem,
-    test: ComponentTest
+    test: ComponentTest,
+    targetStatus: TestStatus
   ) => {
     e.stopPropagation();
     setActiveHighlightId(component.id);
     const tEval = evaluation.tests[test.id];
-    if (tEval?.isBlocked && test.status !== 'passed') {
+    if (tEval?.isBlocked && targetStatus !== 'failed') {
       setBlockedInfoModal({
         title: `${component.code} — ${test.name}`,
         blockers: tEval.blockers,
       });
       return;
     }
-    const nextStatus = STATUS_NEXT_QUICK_CYCLE[test.status];
+    if (targetStatus === 'failed' && !test.note.trim()) {
+      openEditor(component, test, 'failed');
+      setNoteError('يرجى كتابة ملاحظة توضح سبب الرسوب');
+      return;
+    }
     onUpdateTest(system.id, component.id, test.id, {
-      status: nextStatus,
+      status: targetStatus,
       wirNumber: test.wirNumber,
       reviewCode: test.reviewCode,
-      testDate:
-        test.testDate ||
-        (nextStatus === 'passed' ? new Date().toISOString().slice(0, 10) : ''),
+      testDate: new Date().toISOString().slice(0, 10),
       note: test.note,
     });
   };
@@ -376,6 +381,10 @@ export function SystemTreeView({
   const handleSaveEditor = (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeEditor) return;
+    if (editStatus === 'failed' && !editNote.trim()) {
+      setNoteError('الملاحظة إجبارية عند تسجيل حالة راسب');
+      return;
+    }
     onUpdateTest(system.id, activeEditor.component.id, activeEditor.test.id, {
       status: editStatus,
       wirNumber: editWir.trim(),
@@ -712,6 +721,11 @@ export function SystemTreeView({
                         <span className={`font-semibold ${visual.text}`}>
                           {STATUS_LABEL_MAP[test.status]}
                         </span>
+                        {test.subStatus && (
+                          <span className="px-1.5 py-0.5 rounded bg-black/[0.05] text-[10px] text-[#1D1D1F] shrink-0">
+                            {test.subStatus}
+                          </span>
+                        )}
                         {test.wirNumber && (
                           <span className="font-mono text-[#1D1D1F]">{test.wirNumber}</span>
                         )}
@@ -727,18 +741,44 @@ export function SystemTreeView({
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={(e) => handleQuickAdvance(e, comp, test)}
-                      title="تبديل سريع للحالة"
-                      className={`min-h-[34px] min-w-[34px] rounded-lg flex items-center justify-center text-xs font-bold border transition-colors shrink-0 ${
-                        isBlocked
-                          ? 'bg-white border-black/[0.08] text-[#B45309]'
-                          : 'bg-white border-black/[0.08] text-[#1D1D1F] hover:bg-[#1D1D1F] hover:text-white'
-                      }`}
-                    >
-                      {isBlocked ? <Lock className="w-3.5 h-3.5" /> : visual.symbol}
-                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={(e) => handleQuickStatusSet(e, comp, test, 'in_progress')}
+                        title="قيد التنفيذ"
+                        className={`min-h-[32px] min-w-[30px] rounded-lg flex items-center justify-center text-xs font-bold border transition-colors ${
+                          test.status === 'in_progress'
+                            ? 'bg-[#0F766E] text-white border-[#0F766E]'
+                            : 'bg-white border-black/[0.08] text-[#0F766E] hover:bg-[#0F766E]/10'
+                        }`}
+                      >
+                        ◐
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => handleQuickStatusSet(e, comp, test, 'passed')}
+                        title="ناجح"
+                        className={`min-h-[32px] min-w-[30px] rounded-lg flex items-center justify-center text-xs font-bold border transition-colors ${
+                          test.status === 'passed'
+                            ? 'bg-[#15803D] text-white border-[#15803D]'
+                            : 'bg-white border-black/[0.08] text-[#15803D] hover:bg-[#15803D]/10'
+                        }`}
+                      >
+                        ✓
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => handleQuickStatusSet(e, comp, test, 'failed')}
+                        title="راسب"
+                        className={`min-h-[32px] min-w-[30px] rounded-lg flex items-center justify-center text-xs font-bold border transition-colors ${
+                          test.status === 'failed'
+                            ? 'bg-[#C81E1E] text-white border-[#C81E1E]'
+                            : 'bg-white border-black/[0.08] text-[#C81E1E] hover:bg-[#C81E1E]/10'
+                        }`}
+                      >
+                        ✕
+                      </button>
+                    </div>
                   </div>
                 );
               })}
@@ -1064,24 +1104,52 @@ export function SystemTreeView({
                           <td key={col.key} className="p-2 text-center">
                             <div
                               id={`test_${test.id}`}
-                              className={`inline-flex items-center gap-1 rounded-xl border px-2 py-1.5 transition-all ${
+                              className={`inline-flex items-center gap-1 rounded-xl border px-1.5 py-1 transition-all ${
                                 isTestHl ? 'ring-2 ring-[#0055D4]' : ''
                               } ${visual.bg} ${visual.border}`}
                             >
                               <button
                                 type="button"
-                                onClick={(e) => handleQuickAdvance(e, comp, test)}
-                                title="تبديل سريع"
-                                className={`font-bold text-xs px-1 ${visual.text}`}
+                                onClick={(e) => handleQuickStatusSet(e, comp, test, 'in_progress')}
+                                title="قيد التنفيذ"
+                                className={`text-[11px] font-bold px-1 rounded ${
+                                  test.status === 'in_progress'
+                                    ? 'bg-[#0F766E] text-white'
+                                    : 'text-[#0F766E]'
+                                }`}
                               >
-                                {isBlocked ? '🔒' : visual.symbol}
+                                ◐
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => handleQuickStatusSet(e, comp, test, 'passed')}
+                                title="ناجح"
+                                className={`text-[11px] font-bold px-1 rounded ${
+                                  test.status === 'passed'
+                                    ? 'bg-[#15803D] text-white'
+                                    : 'text-[#15803D]'
+                                }`}
+                              >
+                                ✓
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => handleQuickStatusSet(e, comp, test, 'failed')}
+                                title="راسب"
+                                className={`text-[11px] font-bold px-1 rounded ${
+                                  test.status === 'failed'
+                                    ? 'bg-[#C81E1E] text-white'
+                                    : 'text-[#C81E1E]'
+                                }`}
+                              >
+                                ✕
                               </button>
                               <button
                                 type="button"
                                 onClick={() => handleTestTap(comp, test)}
-                                className="text-[11px] font-semibold text-[#1D1D1F] hover:underline truncate max-w-[70px]"
+                                className="text-[11px] font-semibold text-[#1D1D1F] hover:underline truncate max-w-[64px]"
                               >
-                                {STATUS_LABEL_MAP[test.status]}
+                                {isBlocked ? '🔒' : STATUS_LABEL_MAP[test.status]}
                               </button>
                             </div>
                           </td>
@@ -1282,13 +1350,23 @@ export function SystemTreeView({
             </div>
 
             <label className="block space-y-1">
-              <span className="text-xs font-semibold text-[#6E6E73]">ملاحظات</span>
+              <span className="text-xs font-semibold text-[#6E6E73]">
+                ملاحظات {editStatus === 'failed' && <span className="text-[#C81E1E]">* (إجبارية للراسب)</span>}
+              </span>
               <textarea
                 rows={3}
+                required={editStatus === 'failed'}
                 value={editNote}
-                onChange={(e) => setEditNote(e.target.value)}
+                onChange={(e) => {
+                  setEditNote(e.target.value);
+                  if (noteError) setNoteError(null);
+                }}
+                placeholder="ملاحظات"
                 className="w-full p-3 rounded-xl bg-[#F5F5F7] text-sm"
               />
+              {noteError && (
+                <span className="block text-xs font-semibold text-[#C81E1E]">{noteError}</span>
+              )}
             </label>
 
             {activeEditor.test.history.length > 0 && (

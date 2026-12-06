@@ -2,7 +2,8 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createDefaultSetup } from '../defaults';
 import { evaluateProject } from './dependencies';
-import { autoDetectMapping } from './excel';
+import { autoDetectMapping, parseStatusWithSub } from './excel';
+import { migrateProjectStatuses } from './migration';
 import { evaluateProjectSchedule } from './schedule';
 import { mergeProjectsTestByTest } from '../storage';
 import { Project } from '../types';
@@ -216,5 +217,102 @@ describe('Personal QA/QC Upgrades (N/A math, Whole-Token Mapping, Honest Schedul
     assert.equal(mergedTests.find((t) => t.id === 't1')?.status, 'passed');
     assert.equal(mergedTests.find((t) => t.id === 't2')?.status, 'failed');
     assert.equal(mergedTests.find((t) => t.id === 't2')?.note, 'Open circuit');
+  });
+
+  it('migrates legacy statuses (invited, done, retest) without losing wirNumber, reviewCode, or history', () => {
+    const setup = createDefaultSetup();
+    const legacy: Project = {
+      id: 'p_leg',
+      name: 'Legacy',
+      code: 'LEG',
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+      setup,
+      dependencies: [],
+      pendingChangesCount: 0,
+      systems: [
+        {
+          id: 'sys1',
+          code: 'LV',
+          name: 'LV',
+          components: [
+            {
+              id: 'c1',
+              systemId: 'sys1',
+              typeId: 'cable',
+              code: 'CBL-1',
+              name: 'Cable 1',
+              parentId: null,
+              location: 'GF',
+              tests: [
+                {
+                  id: 't_inv',
+                  templateId: 'cbl_megger',
+                  name: 'Megger',
+                  order: 1,
+                  required: true,
+                  status: 'invited',
+                  wirNumber: 'WIR-101',
+                  reviewCode: 'B',
+                  testDate: '2026-10-01',
+                  note: 'Pending',
+                  history: [],
+                },
+                {
+                  id: 't_done',
+                  templateId: 'cbl_cont',
+                  name: 'Continuity',
+                  order: 2,
+                  required: true,
+                  status: 'done',
+                  wirNumber: 'WIR-102',
+                  reviewCode: 'A',
+                  testDate: '2026-10-02',
+                  note: 'Signed',
+                  history: [],
+                },
+                {
+                  id: 't_ret',
+                  templateId: 'cbl_term',
+                  name: 'Termination',
+                  order: 3,
+                  required: true,
+                  status: 'retest',
+                  wirNumber: 'WIR-103',
+                  reviewCode: 'C',
+                  testDate: '2026-10-03',
+                  note: 'Fix lug',
+                  history: [],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    const migrated = migrateProjectStatuses(legacy);
+    const tests = migrated.systems[0].components[0].tests;
+    assert.equal(tests[0].status, 'in_progress');
+    assert.equal(tests[0].wirNumber, 'WIR-101');
+    assert.equal(tests[0].reviewCode, 'B');
+    assert.equal(tests[1].status, 'passed');
+    assert.equal(tests[1].subStatus, 'Done');
+    assert.equal(tests[2].status, 'failed');
+    assert.equal(tests[2].subStatus, 'Retest');
+    assert.equal(tests[2].note, 'Fix lug');
+  });
+
+  it('parses Done - CxC Signed, In Progress, and N/A from setup status aliases', () => {
+    const setup = createDefaultSetup();
+    const r1 = parseStatusWithSub('Done - CxC Signed', setup);
+    assert.equal(r1.status, 'passed');
+    assert.equal(r1.subStatus, 'Done - CxC Signed');
+
+    const r2 = parseStatusWithSub('In Progress', setup);
+    assert.equal(r2.status, 'in_progress');
+
+    const r3 = parseStatusWithSub('N/A', setup);
+    assert.equal(r3.status, 'na');
   });
 });

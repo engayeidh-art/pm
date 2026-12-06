@@ -189,34 +189,65 @@ export function autoDetectMapping(headers: string[], setup: ProjectSetup): Excel
   };
 }
 
-export function parseStatusValue(raw: unknown): TestStatus {
-  const s = String(raw ?? '').trim().toLowerCase();
-  if (!s) return 'not_started';
-  if (['passed', 'pass', 'ok', 'approved', 'complete', 'completed', 'ناجح', 'معتمد', 'مكتمل', '✓'].includes(s)) {
-    return 'passed';
+export function parseStatusWithSub(
+  raw: unknown,
+  setup?: ProjectSetup
+): { status: TestStatus; subStatus?: string } {
+  const rawStr = String(raw ?? '').trim();
+  const s = rawStr.toLowerCase();
+  if (!s) return { status: 'not_started' };
+
+  // 1. Check project setup status table aliases first
+  if (setup?.statuses) {
+    for (const def of setup.statuses) {
+      const labelLower = def.label.trim().toLowerCase();
+      const shortLower = def.shortLabel.trim().toLowerCase();
+      const aliases = (def.aliases ?? []).map((a) => a.trim().toLowerCase());
+      if (s === def.key || s === labelLower || s === shortLower || aliases.includes(s)) {
+        const needsSub =
+          s.startsWith('done') ||
+          s === 'تم الفحص' ||
+          s === 'retest' ||
+          s === 'invited' ||
+          s === 'تمت الدعوة';
+        return {
+          status: def.key,
+          subStatus: needsSub ? rawStr : undefined,
+        };
+      }
+    }
   }
-  if (['failed', 'fail', 'rejected', 'ncr', 'راسب', 'مرفوض', 'فشل'].includes(s)) {
-    return 'failed';
+
+  // 2. Prefix/variant fallback for Done - ... (e.g. Done - CxC Signed, Done - Not Signed)
+  if (s.startsWith('done') || s === 'تم الفحص' || s === 'tested' || s === 'inspected' || s === 'منفذ') {
+    return { status: 'passed', subStatus: rawStr };
+  }
+  if (['passed', 'pass', 'ok', 'approved', 'complete', 'completed', 'ناجح', 'معتمد', 'مكتمل', '✓'].includes(s)) {
+    return { status: 'passed' };
   }
   if (['retest', 're-test', 'reinspection', 'إعادة فحص', 'اعادة فحص', 'إعادة'].includes(s)) {
-    return 'retest';
+    return { status: 'failed', subStatus: rawStr };
+  }
+  if (['failed', 'fail', 'rejected', 'ncr', 'راسب', 'مرفوض', 'فشل'].includes(s)) {
+    return { status: 'failed' };
   }
   if (['invited', 'wir', 'submitted', 'مدعو', 'تمت الدعوة'].includes(s)) {
-    return 'invited';
-  }
-  if (['done', 'tested', 'inspected', 'منفذ', 'تم الفحص'].includes(s)) {
-    return 'done';
+    return { status: 'in_progress', subStatus: rawStr };
   }
   if (['na', 'n/a', 'not applicable', 'لا ينطبق', 'غير مطلوب', 'مستثنى'].includes(s)) {
-    return 'na';
+    return { status: 'na' };
   }
   if (['in progress', 'in_progress', 'in-progress', 'wip', 'ongoing', 'قيد التنفيذ', 'جاري', 'تحت التنفيذ'].includes(s)) {
-    return 'in_progress';
+    return { status: 'in_progress' };
   }
   if (['ready', 'جاهز', 'جاهز للتنفيذ'].includes(s)) {
-    return 'ready';
+    return { status: 'ready' };
   }
-  return 'not_started';
+  return { status: 'not_started' };
+}
+
+export function parseStatusValue(raw: unknown, setup?: ProjectSetup): TestStatus {
+  return parseStatusWithSub(raw, setup).status;
 }
 
 export function formatStatusForExcel(status: TestStatus): string {
@@ -311,6 +342,7 @@ interface ExtractedRow {
   testedQty: number;
   unit: string;
   overallStatus: TestStatus;
+  overallSubStatus?: string;
   wirNumber: string;
   reviewCode: ReviewCode;
   testDate: string;
@@ -319,6 +351,7 @@ interface ExtractedRow {
   dependsOnRaw: string;
   note: string;
   testCellValues: Record<string, TestStatus>;
+  testSubValues: Record<string, string>;
 }
 
 function extractRowsFromSheet(
@@ -421,12 +454,16 @@ function extractRowsFromSheet(
     const typeDef = matchComponentType(rawType, setup.types);
 
     const testCellValues: Record<string, TestStatus> = {};
+    const testSubValues: Record<string, string> = {};
     for (const [tplId, idx] of Object.entries(testColIndices)) {
       const val = getCell(idx);
       if (val) {
-        testCellValues[tplId] = parseStatusValue(val);
+        const parsed = parseStatusWithSub(val, setup);
+        testCellValues[tplId] = parsed.status;
+        if (parsed.subStatus) testSubValues[tplId] = parsed.subStatus;
       }
     }
+    const overallParsed = parseStatusWithSub(getCell(idxStatus), setup);
 
     rows.push({
       rowIndex: r,
@@ -442,7 +479,8 @@ function extractRowsFromSheet(
       installedQty: parseNumber(getCell(idxInstalled)),
       testedQty: parseNumber(getCell(idxTested)),
       unit: getCell(idxUnit) || typeDef.defaultUnit || setup.bulkConfig.defaultUnit || 'م',
-      overallStatus: parseStatusValue(getCell(idxStatus)),
+      overallStatus: overallParsed.status,
+      overallSubStatus: overallParsed.subStatus,
       wirNumber: getCell(idxWir),
       reviewCode: parseReviewCode(getCell(idxReview)),
       testDate: formatDateCell(getCell(idxDate)),
@@ -451,6 +489,7 @@ function extractRowsFromSheet(
       dependsOnRaw: getCell(idxDepends),
       note: getCell(idxNote),
       testCellValues,
+      testSubValues,
     });
   }
 
@@ -656,6 +695,7 @@ export function mergeImportIntoProject(
       for (const tpl of templates) {
         let test = existing.tests.find((t) => t.templateId === tpl.id);
         const excelTestStatus = row.testCellValues[tpl.id];
+        const excelSubStatus = row.testSubValues[tpl.id];
         if (!test) {
           test = {
             id: generateId('tst'),
@@ -664,6 +704,7 @@ export function mergeImportIntoProject(
             order: tpl.order,
             required: tpl.required,
             status: excelTestStatus ?? 'not_started',
+            subStatus: excelSubStatus,
             wirNumber: row.wirNumber,
             reviewCode: row.reviewCode,
             testDate: row.testDate,
@@ -674,6 +715,7 @@ export function mergeImportIntoProject(
         } else if (excelTestStatus && excelTestStatus !== test.status) {
           const prev = test.status;
           test.status = excelTestStatus;
+          if (excelSubStatus) test.subStatus = excelSubStatus;
           test.history.unshift({
             id: generateId('hist'),
             timestamp: new Date().toISOString(),
@@ -702,11 +744,17 @@ export function mergeImportIntoProject(
         .sort((a, b) => a.order - b.order)
         .map((tpl, idx) => {
           const explicitStatus = row.testCellValues[tpl.id];
+          const explicitSub = row.testSubValues[tpl.id];
           const fallbackStatus =
             explicitStatus ??
             (Object.keys(row.testCellValues).length === 0 && idx === 0
               ? row.overallStatus
               : 'not_started');
+          const fallbackSub =
+            explicitSub ??
+            (Object.keys(row.testCellValues).length === 0 && idx === 0
+              ? row.overallSubStatus
+              : undefined);
 
           return {
             id: generateId('tst'),
@@ -715,6 +763,7 @@ export function mergeImportIntoProject(
             order: tpl.order,
             required: tpl.required,
             status: fallbackStatus,
+            subStatus: fallbackSub,
             wirNumber: fallbackStatus !== 'not_started' ? row.wirNumber : '',
             reviewCode: fallbackStatus !== 'not_started' ? row.reviewCode : '',
             testDate: fallbackStatus !== 'not_started' ? row.testDate : '',

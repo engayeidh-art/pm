@@ -9,13 +9,48 @@ import {
 } from './types';
 
 export const DEFAULT_STATUSES: StatusDefinition[] = [
-  { key: 'not_started', label: 'لم يبدأ', shortLabel: 'لم يبدأ', order: 1 },
-  { key: 'ready', label: 'جاهز للتنفيذ', shortLabel: 'جاهز', order: 2 },
-  { key: 'in_progress', label: 'قيد التنفيذ', shortLabel: 'جاري', order: 3 },
-  { key: 'passed', label: 'مكتمل / ناجح', shortLabel: 'ناجح', order: 4 },
-  { key: 'failed', label: 'راسب / ملاحظة', shortLabel: 'راسب', order: 5 },
-  { key: 'retest', label: 'إعادة فحص', shortLabel: 'إعادة', order: 6 },
-  { key: 'na', label: 'لا ينطبق (N/A)', shortLabel: 'N/A', order: 7 },
+  {
+    key: 'not_started',
+    label: 'لم يبدأ',
+    shortLabel: 'لم يبدأ',
+    order: 1,
+    aliases: ['not started', 'not_started', 'pending', 'لم يبدأ', 'جديد'],
+  },
+  {
+    key: 'ready',
+    label: 'جاهز',
+    shortLabel: 'جاهز',
+    order: 2,
+    aliases: ['ready', 'جاهز', 'جاهز للتنفيذ'],
+  },
+  {
+    key: 'in_progress',
+    label: 'قيد التنفيذ',
+    shortLabel: 'جاري',
+    order: 3,
+    aliases: ['in progress', 'in_progress', 'in-progress', 'wip', 'ongoing', 'invited', 'wir', 'submitted', 'قيد التنفيذ', 'جاري', 'تحت التنفيذ', 'تمت الدعوة', 'مدعو'],
+  },
+  {
+    key: 'passed',
+    label: 'ناجح',
+    shortLabel: 'ناجح',
+    order: 4,
+    aliases: ['passed', 'pass', 'ok', 'approved', 'complete', 'completed', 'done', 'done - cxc signed', 'done - not signed', 'tested', 'inspected', 'ناجح', 'معتمد', 'مكتمل', 'تم الفحص', 'منفذ', '✓'],
+  },
+  {
+    key: 'failed',
+    label: 'راسب',
+    shortLabel: 'راسب',
+    order: 5,
+    aliases: ['failed', 'fail', 'rejected', 'ncr', 'retest', 're-test', 'reinspection', 'راسب', 'مرفوض', 'فشل', 'إعادة فحص', 'اعادة فحص', 'إعادة'],
+  },
+  {
+    key: 'na',
+    label: 'N/A',
+    shortLabel: 'N/A',
+    order: 6,
+    aliases: ['n/a', 'na', 'not applicable', 'لا ينطبق', 'غير مطلوب', 'مستثنى'],
+  },
 ];
 
 export const STATUS_LABEL_MAP: Record<TestStatus, string> = {
