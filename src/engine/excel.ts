@@ -1268,7 +1268,7 @@ export function buildUpdatedWorkbookBuffer(
         'الإنجاز الكلي %',
         'الحالة',
         'تحتاج انتباه',
-        'جاهز للدعوة',
+        'جاهز للتنفيذ',
       ],
     ];
 

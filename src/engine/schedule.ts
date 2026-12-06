@@ -1,4 +1,4 @@
-import { ComponentItem, ComponentTest, Project, ReviewCode, SystemItem, TestStatus } from '../types';
+import { ComponentItem, Project, SystemItem } from '../types';
 import { evaluateProject, ProjectEvaluation } from './dependencies';
 
 const MS_PER_DAY = 86_400_000;
@@ -79,48 +79,6 @@ export interface ProjectScheduleEvaluation {
   systemBars: Record<string, ScheduleBarItem>;
   componentBars: Record<string, ScheduleBarItem>;
   rows: ScheduleBarItem[];
-}
-
-// --- WIR Register Data Types ---
-
-export interface WirRecordItem {
-  wirNumber: string;
-  systemId: string;
-  systemCode: string;
-  systemName: string;
-  componentId: string;
-  componentCode: string;
-  componentName: string;
-  testId: string;
-  testName: string;
-  status: TestStatus;
-  reviewCode: ReviewCode;
-  testDate: string;
-  note: string;
-}
-
-export interface WirPackageSummary {
-  wirNumber: string;
-  systemCodes: string[];
-  primarySystemId: string;
-  primaryComponentId: string;
-  testDate: string;
-  overallReviewCode: ReviewCode;
-  items: WirRecordItem[];
-  state: 'approved' | 'pending_reply' | 'rejected' | 'draft';
-}
-
-export interface WirRegisterSummary {
-  records: WirRecordItem[];
-  packages: WirPackageSummary[];
-  totals: {
-    totalPackages: number;
-    totalTestsWithWir: number;
-    approved: number;
-    pendingReply: number;
-    rejected: number;
-    readyWithoutWir: number;
-  };
 }
 
 function calcElapsedPlannedPercent(startIso: string, finishIso: string, todayIso: string): number {
@@ -547,107 +505,5 @@ export function evaluateProjectSchedule(
     systemBars,
     componentBars,
     rows,
-  };
-}
-
-/**
- * Extracts a centralized WIR Register grouped by WIR number and flat test-level records.
- */
-export function extractWirRegister(
-  project: Project,
-  existingEval?: ProjectEvaluation
-): WirRegisterSummary {
-  const depEval = existingEval ?? evaluateProject(project);
-  const records: WirRecordItem[] = [];
-
-  for (const sys of project.systems) {
-    for (const comp of sys.components) {
-      for (const test of comp.tests) {
-        if (!test.wirNumber.trim()) continue;
-        records.push({
-          wirNumber: test.wirNumber.trim(),
-          systemId: sys.id,
-          systemCode: sys.code,
-          systemName: sys.name,
-          componentId: comp.id,
-          componentCode: comp.code,
-          componentName: comp.name,
-          testId: test.id,
-          testName: test.name,
-          status: test.status,
-          reviewCode: test.reviewCode,
-          testDate: test.testDate,
-          note: test.note,
-        });
-      }
-    }
-  }
-
-  const pkgMap = new Map<string, WirRecordItem[]>();
-  for (const rec of records) {
-    const key = rec.wirNumber.toUpperCase();
-    const list = pkgMap.get(key) ?? [];
-    list.push(rec);
-    pkgMap.set(key, list);
-  }
-
-  const packages: WirPackageSummary[] = [];
-  let approved = 0;
-  let pendingReply = 0;
-  let rejected = 0;
-
-  for (const items of pkgMap.values()) {
-    const first = items[0];
-    const hasReject = items.some(
-      (i) => i.reviewCode === 'C' || i.reviewCode === 'D' || i.status === 'failed' || i.status === 'retest'
-    );
-    const allApproved = items.every(
-      (i) => i.reviewCode === 'A' || i.reviewCode === 'B' || i.status === 'passed'
-    );
-    const isPending = items.some((i) => i.status === 'invited' || i.status === 'done');
-
-    let state: WirPackageSummary['state'] = 'draft';
-    if (hasReject) {
-      state = 'rejected';
-      rejected += 1;
-    } else if (allApproved) {
-      state = 'approved';
-      approved += 1;
-    } else if (isPending) {
-      state = 'pending_reply';
-      pendingReply += 1;
-    }
-
-    const reviewPriority: ReviewCode[] = ['D', 'C', 'B', 'A', ''];
-    const overallReviewCode =
-      reviewPriority.find((code) => code && items.some((i) => i.reviewCode === code)) ?? '';
-
-    const dates = items.map((i) => i.testDate).filter(Boolean).sort();
-
-    packages.push({
-      wirNumber: first.wirNumber,
-      systemCodes: Array.from(new Set(items.map((i) => i.systemCode))),
-      primarySystemId: first.systemId,
-      primaryComponentId: first.componentId,
-      testDate: dates[dates.length - 1] ?? '',
-      overallReviewCode,
-      items,
-      state,
-    });
-  }
-
-  packages.sort((a, b) => (b.testDate || '').localeCompare(a.testDate || '') || b.wirNumber.localeCompare(a.wirNumber));
-
-  return {
-    records,
-    packages,
-    totals: {
-      totalPackages: packages.length,
-      totalTestsWithWir: records.length,
-      approved,
-      pendingReply,
-      rejected,
-      readyWithoutWir: depEval.readyToInvite.length,
-    },
   };
 }

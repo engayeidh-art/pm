@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/engine/dependencies.test.ts src/engine/schedule.test.ts src/engine/search.test.ts src/engine/wirPaste.test.ts src/engine/upgrades.test.ts"
+    "test": "tsx --test src/engine/dependencies.test.ts src/engine/schedule.test.ts src/engine/search.test.ts src/engine/upgrades.test.ts"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",

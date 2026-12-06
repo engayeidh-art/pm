@@ -76,9 +76,9 @@ export function SystemsView({
     }
     if (evaluation.totals.readyToInviteCount > 0) {
       return {
-        headline: `الوضع ممتاز — لديك ${evaluation.totals.readyToInviteCount} اختبارات جاهزة للدعوة الآن`,
-        detail: 'جميع المتطلبات السابقة لهذه الاختبارات مكتملة ويمكنك إصدار WIR لها مباشرة.',
-        ctaLabel: 'عرض الجاهز للدعوة',
+        headline: `الوضع ممتاز — لديك ${evaluation.totals.readyToInviteCount} اختبارات جاهزة للتنفيذ الآن`,
+        detail: 'جميع المتطلبات السابقة لهذه الاختبارات مكتملة.',
+        ctaLabel: 'عرض الجاهز للتنفيذ',
         onClick: () => onGoToAttention('ready'),
       };
     }
@@ -137,7 +137,7 @@ export function SystemsView({
             onClick={() => onGoToAttention('ready')}
             className="ada-surface-interactive p-5 text-right"
           >
-            <div className="text-xs font-medium text-[#6E6E73]">جاهز للدعوة (WIR)</div>
+            <div className="text-xs font-medium text-[#6E6E73]">جاهز للتنفيذ</div>
             <div className="text-[28px] font-semibold tracking-[-0.03em] text-[#0066CC] tabular-nums mt-1 leading-none">
               {evaluation.totals.readyToInviteCount}
             </div>
@@ -194,7 +194,7 @@ export function SystemsView({
             {(
               [
                 { key: 'all', label: 'الكل' },
-                { key: 'ready', label: 'جاهز للدعوة' },
+                { key: 'ready', label: 'جاهز للتنفيذ' },
                 { key: 'attention', label: 'تحتاج انتباه' },
                 { key: 'blocked', label: 'محجوب 🔒' },
                 { key: 'complete', label: 'مكتمل' },

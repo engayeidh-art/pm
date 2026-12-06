@@ -197,7 +197,7 @@ export function ProjectsView({
                     </div>
                   </div>
                   <div>
-                    <div className="text-[#6E6E73]">جاهز للدعوة</div>
+                    <div className="text-[#6E6E73]">جاهز للتنفيذ</div>
                     <div className="font-semibold text-[#0055D4] tabular-nums mt-0.5">
                       {ev.totals.readyToInviteCount} اختبار
                     </div>

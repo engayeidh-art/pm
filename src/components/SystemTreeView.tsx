@@ -137,6 +137,8 @@ export function SystemTreeView({
 
   // Editor form state
   const [editStatus, setEditStatus] = useState<TestStatus>('not_started');
+  const [editWir, setEditWir] = useState('');
+  const [editReview, setEditReview] = useState<ReviewCode>('');
   const [editDate, setEditDate] = useState('');
   const [editNote, setEditNote] = useState('');
 
@@ -273,7 +275,12 @@ export function SystemTreeView({
         comp.name.toLowerCase().includes(q) ||
         comp.location.toLowerCase().includes(q) ||
         (comp.parentCode && comp.parentCode.toLowerCase().includes(q)) ||
-        comp.tests.some((t) => t.note.toLowerCase().includes(q))
+        comp.tests.some(
+          (t) =>
+            t.note.toLowerCase().includes(q) ||
+            t.wirNumber.toLowerCase().includes(q) ||
+            t.reviewCode.toLowerCase().includes(q)
+        )
       );
     });
   }, [
@@ -320,6 +327,8 @@ export function SystemTreeView({
     setActiveHighlightId(component.id);
     setActiveEditor({ component, test });
     setEditStatus(test.status);
+    setEditWir(test.wirNumber);
+    setEditReview(test.reviewCode);
     setEditDate(test.testDate || new Date().toISOString().slice(0, 10));
     setEditNote(test.note);
   };
@@ -369,8 +378,8 @@ export function SystemTreeView({
     if (!activeEditor) return;
     onUpdateTest(system.id, activeEditor.component.id, activeEditor.test.id, {
       status: editStatus,
-      wirNumber: activeEditor.test.wirNumber,
-      reviewCode: activeEditor.test.reviewCode,
+      wirNumber: editWir.trim(),
+      reviewCode: editReview,
       testDate: editDate,
       note: editNote.trim(),
     });
@@ -703,6 +712,14 @@ export function SystemTreeView({
                         <span className={`font-semibold ${visual.text}`}>
                           {STATUS_LABEL_MAP[test.status]}
                         </span>
+                        {test.wirNumber && (
+                          <span className="font-mono text-[#1D1D1F]">{test.wirNumber}</span>
+                        )}
+                        {test.reviewCode && (
+                          <span className="font-mono font-bold text-[#0055D4]">
+                            {test.reviewCode}
+                          </span>
+                        )}
                         {test.testDate && (
                           <span className="font-mono tabular-nums">{test.testDate}</span>
                         )}
@@ -1226,15 +1243,43 @@ export function SystemTreeView({
               </div>
             </div>
 
-            <label className="block space-y-1">
-              <span className="text-xs font-semibold text-[#6E6E73]">التاريخ</span>
-              <input
-                type="date"
-                value={editDate}
-                onChange={(e) => setEditDate(e.target.value)}
-                className="w-full min-h-[42px] px-3 rounded-xl bg-[#F5F5F7] text-sm font-mono"
-              />
-            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-[#6E6E73]">رقم WIR</span>
+                <input
+                  type="text"
+                  value={editWir}
+                  onChange={(e) => setEditWir(e.target.value)}
+                  placeholder="رقم WIR"
+                  className="w-full min-h-[42px] px-3 rounded-xl bg-[#F5F5F7] text-sm font-mono"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-[#6E6E73]">كود المراجعة</span>
+                <select
+                  value={editReview}
+                  onChange={(e) => setEditReview(e.target.value as ReviewCode)}
+                  className="w-full min-h-[42px] px-3 rounded-xl bg-[#F5F5F7] text-sm font-mono"
+                >
+                  <option value="">بدون</option>
+                  <option value="A">A</option>
+                  <option value="B">B</option>
+                  <option value="C">C</option>
+                  <option value="D">D</option>
+                </select>
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-[#6E6E73]">التاريخ</span>
+                <input
+                  type="date"
+                  value={editDate}
+                  onChange={(e) => setEditDate(e.target.value)}
+                  className="w-full min-h-[42px] px-3 rounded-xl bg-[#F5F5F7] text-sm font-mono"
+                />
+              </label>
+            </div>
 
             <label className="block space-y-1">
               <span className="text-xs font-semibold text-[#6E6E73]">ملاحظات</span>
