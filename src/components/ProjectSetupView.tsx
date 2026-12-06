@@ -1301,7 +1301,7 @@ export function ProjectSetupView({
                     type="text"
                     value={project.setup.mapping[field.key] ?? ''}
                     onChange={(e) => handleUpdateMappingField(field.key, e.target.value)}
-                    placeholder={field.hint}
+                    placeholder={field.label}
                     className="w-full min-h-[44px] px-3 rounded-xl bg-[#F5F5F7] border border-black/[0.08] text-sm"
                   />
                 )}

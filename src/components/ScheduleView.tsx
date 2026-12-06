@@ -224,8 +224,11 @@ export function ScheduleView({
       const targetLeft = Math.max(0, todayOffsetPx - trackViewport / 2);
       // Support both RTL and LTR scroll containers safely
       const dir = getComputedStyle(el).direction;
+      // RTL container: scrollLeft is 0 at the right edge and negative towards the left, while the
+      // LTR time axis starts at the content's LEFT edge, so the offset is measured from -maxScroll.
+      const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
       el.scrollTo({
-        left: dir === 'rtl' ? -targetLeft : targetLeft,
+        left: dir === 'rtl' ? Math.min(0, -maxScroll + targetLeft) : targetLeft,
         behavior: 'smooth',
       });
     };

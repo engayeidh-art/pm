@@ -669,11 +669,13 @@ export function SystemTreeView({
 
   // --- Checkbox Selection Helpers (with Excel-style Shift+Click Range!) ---
   const toggleSelectRow = (compId: string, rowIdx: number, shiftKey: boolean) => {
+    // Capture the anchor BEFORE queuing the state update (the updater runs later, after the ref is overwritten).
+    const anchorIdx = lastSelectedIdxRef.current;
     setSelectedIds((prev) => {
       const next = new Set(prev);
-      if (shiftKey && lastSelectedIdxRef.current !== null) {
-        const start = Math.min(lastSelectedIdxRef.current, rowIdx);
-        const end = Math.max(lastSelectedIdxRef.current, rowIdx);
+      if (shiftKey && anchorIdx !== null) {
+        const start = Math.min(anchorIdx, rowIdx);
+        const end = Math.max(anchorIdx, rowIdx);
         for (let i = start; i <= end; i++) {
           const item = visibleMatrixRows[i];
           if (item) next.add(item.id);
