@@ -607,6 +607,8 @@ export default function App() {
       reviewCode: ReviewCode;
       testDate: string;
       note: string;
+      reading?: string;
+      readingUnit?: string;
     }
   ) => {
     handleUpdateProject((prev) => ({

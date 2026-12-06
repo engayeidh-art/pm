@@ -117,6 +117,7 @@ const FIELD_HEADER_PATTERNS: Record<Exclude<keyof ExcelColumnMapping, 'testColum
   plannedFinish: ['planned finish', 'finish date', 'end date', 'baseline finish', 'finish', 'تاريخ النهاية', 'النهاية المخططة'],
   dependsOn: ['depends on', 'dependency', 'dependencies', 'prerequisite', 'يعتمد على', 'الارتباط'],
   note: ['note', 'notes', 'remarks', 'comment', 'comments', 'ملاحظات', 'ملاحظة'],
+  reading: ['reading', 'test reading', 'measurement', 'value', 'القراءة', 'قراءة الفحص'],
 };
 
 export function autoDetectMapping(headers: string[], setup: ProjectSetup): ExcelColumnMapping {
@@ -185,6 +186,7 @@ export function autoDetectMapping(headers: string[], setup: ProjectSetup): Excel
     plannedFinish: findMatch(FIELD_HEADER_PATTERNS.plannedFinish, setup.mapping.plannedFinish || 'Planned Finish'),
     dependsOn: findMatch(FIELD_HEADER_PATTERNS.dependsOn, setup.mapping.dependsOn),
     note: findMatch(FIELD_HEADER_PATTERNS.note, setup.mapping.note),
+    reading: findMatch(FIELD_HEADER_PATTERNS.reading, setup.mapping.reading || 'Reading'),
     testColumns,
   };
 }
@@ -350,6 +352,7 @@ interface ExtractedRow {
   plannedFinish: string;
   dependsOnRaw: string;
   note: string;
+  reading?: string;
   testCellValues: Record<string, TestStatus>;
   testSubValues: Record<string, string>;
 }
@@ -394,6 +397,7 @@ function extractRowsFromSheet(
   const idxPlannedFinish = colIdx(mapping.plannedFinish);
   const idxDepends = colIdx(mapping.dependsOn);
   const idxNote = colIdx(mapping.note);
+  const idxReading = colIdx(mapping.reading || 'Reading');
 
   const testColIndices: Record<string, number> = {};
   for (const [tplId, colHeader] of Object.entries(mapping.testColumns)) {
@@ -489,6 +493,7 @@ function extractRowsFromSheet(
       plannedFinish: formatDateCell(getCell(idxPlannedFinish)),
       dependsOnRaw: getCell(idxDepends),
       note: getCell(idxNote),
+      reading: getCell(idxReading),
       testCellValues,
       testSubValues,
     });
@@ -1202,6 +1207,7 @@ export function buildUpdatedWorkbookBuffer(
   const idxPlannedFinish = colIdx(mapping.plannedFinish);
   const idxDepends = colIdx(mapping.dependsOn);
   const idxNote = colIdx(mapping.note);
+  const idxReading = colIdx(mapping.reading || 'Reading');
 
   const testColIndices: Record<string, number> = {};
   for (const [tplId, colHeader] of Object.entries(mapping.testColumns)) {
@@ -1282,6 +1288,16 @@ export function buildUpdatedWorkbookBuffer(
         }
         if (idxNote >= 0) {
           setCellPreserveStyle(sheet, rowIndex, idxNote, getLatestTestField(comp, (t) => t.note));
+        }
+        if (idxReading >= 0) {
+          setCellPreserveStyle(
+            sheet,
+            rowIndex,
+            idxReading,
+            getLatestTestField(comp, (t) =>
+              t.reading ? `${t.reading}${t.readingUnit ? ` ${t.readingUnit}` : ''}` : ''
+            )
+          );
         }
         if (comp.qty) {
           if (idxQty >= 0) setCellPreserveStyle(sheet, rowIndex, idxQty, comp.qty.planned);

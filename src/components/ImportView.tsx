@@ -60,6 +60,7 @@ const CORE_MAPPING_FIELDS: {
   { key: 'plannedStart', label: 'البداية المخططة' },
   { key: 'plannedFinish', label: 'النهاية المخططة' },
   { key: 'dependsOn', label: 'يعتمد على (Depends On)' },
+  { key: 'reading', label: 'قراءة الفحص (Reading)' },
 ];
 
 export function ImportView({

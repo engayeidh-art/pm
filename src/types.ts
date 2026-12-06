@@ -40,6 +40,7 @@ export interface TestTemplate {
   order: number;
   required: boolean;
   requiresPrevious: boolean;
+  readingUnit?: string;
 }
 
 export interface BulkQuantityConfig {
@@ -68,6 +69,7 @@ export interface ExcelColumnMapping {
   plannedFinish: string;
   dependsOn: string;
   note: string;
+  reading?: string;
   /** Map from testTemplateId -> Excel column header name */
   testColumns: Record<string, string>;
 }
@@ -111,6 +113,8 @@ export interface ComponentTest {
   reviewCode: ReviewCode;
   testDate: string;
   note: string;
+  reading?: string;
+  readingUnit?: string;
   subStatus?: string;
   updatedAt?: string;
   history: TestHistoryEntry[];

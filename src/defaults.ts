@@ -124,13 +124,13 @@ export const DEFAULT_COMPONENT_TYPES: ComponentTypeDef[] = [
 export const DEFAULT_TEST_TEMPLATES: Record<string, TestTemplate[]> = {
   panel: [
     { id: 'pnl_visual', name: 'فحص ظاهري وتركيب', code: 'Visual', order: 1, required: true, requiresPrevious: false },
-    { id: 'pnl_ir', name: 'عزل اللوحة (IR)', code: 'IR', order: 2, required: true, requiresPrevious: true },
-    { id: 'pnl_func', name: 'اختبار وظيفي وتشغيل', code: 'Functional', order: 3, required: true, requiresPrevious: true },
+    { id: 'pnl_ir', name: 'عزل اللوحة (IR)', code: 'IR', order: 2, required: true, requiresPrevious: true, readingUnit: 'MΩ' },
+    { id: 'pnl_func', name: 'اختبار وظيفي وتشغيل', code: 'Functional', order: 3, required: true, requiresPrevious: true, readingUnit: 'V' },
   ],
   cable: [
-    { id: 'cbl_megger', name: 'Megger (مقاومة العزل)', code: 'Megger', order: 1, required: true, requiresPrevious: false },
-    { id: 'cbl_cont', name: 'Continuity (الاستمرارية)', code: 'Continuity', order: 2, required: true, requiresPrevious: true },
-    { id: 'cbl_term', name: 'Termination (الترمينيشن)', code: 'Termination', order: 3, required: true, requiresPrevious: true },
+    { id: 'cbl_megger', name: 'Megger (مقاومة العزل)', code: 'Megger', order: 1, required: true, requiresPrevious: false, readingUnit: 'MΩ' },
+    { id: 'cbl_cont', name: 'Continuity (الاستمرارية)', code: 'Continuity', order: 2, required: true, requiresPrevious: true, readingUnit: 'Ω' },
+    { id: 'cbl_term', name: 'Termination (الترمينيشن)', code: 'Termination', order: 3, required: true, requiresPrevious: true, readingUnit: 'N·m' },
   ],
   device: [
     { id: 'dev_install', name: 'فحص التثبيت والتوصيل', code: 'Installation', order: 1, required: true, requiresPrevious: false },
@@ -165,6 +165,7 @@ export const DEFAULT_EXCEL_MAPPING: ExcelColumnMapping = {
   plannedFinish: 'Planned Finish',
   dependsOn: 'Depends On',
   note: 'Note',
+  reading: 'Reading',
   testColumns: {
     cbl_megger: 'Megger',
     cbl_cont: 'Continuity',

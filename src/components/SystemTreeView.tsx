@@ -64,6 +64,8 @@ interface SystemTreeViewProps {
       reviewCode: ReviewCode;
       testDate: string;
       note: string;
+      reading?: string;
+      readingUnit?: string;
     }
   ) => void;
   onBulkUpdateTests: (
@@ -194,6 +196,8 @@ export function SystemTreeView({
   const [editReview, setEditReview] = useState<ReviewCode>('');
   const [editDate, setEditDate] = useState('');
   const [editNote, setEditNote] = useState('');
+  const [editReading, setEditReading] = useState('');
+  const [editReadingUnit, setEditReadingUnit] = useState('');
   const [noteError, setNoteError] = useState<string | null>(null);
 
   // Add Component form state
@@ -469,6 +473,11 @@ export function SystemTreeView({
     setEditReview(test.reviewCode);
     setEditDate(test.testDate || new Date().toISOString().slice(0, 10));
     setEditNote(test.note);
+    const tpl = Object.values(project.setup.testTemplates)
+      .flat()
+      .find((t) => t.id === test.templateId);
+    setEditReading(test.reading ?? '');
+    setEditReadingUnit(test.readingUnit ?? tpl?.readingUnit ?? '');
     setNoteError(null);
   };
 
@@ -528,6 +537,8 @@ export function SystemTreeView({
       reviewCode: editReview,
       testDate: editDate,
       note: editNote.trim(),
+      reading: editReading.trim() || undefined,
+      readingUnit: editReadingUnit.trim() || undefined,
     });
     setActiveEditor(null);
   };
@@ -869,6 +880,12 @@ export function SystemTreeView({
                         {test.reviewCode && (
                           <span className="font-mono font-bold text-[#0055D4]">
                             {test.reviewCode}
+                          </span>
+                        )}
+                        {test.reading && (
+                          <span className="font-mono text-[#0F766E] font-semibold">
+                            {test.reading}
+                            {test.readingUnit ? ` ${test.readingUnit}` : ''}
                           </span>
                         )}
                         {test.testDate && (
@@ -1568,6 +1585,34 @@ export function SystemTreeView({
                   onChange={(e) => setEditDate(e.target.value)}
                   className="w-full min-h-[42px] px-3 rounded-xl bg-[#F5F5F7] text-sm font-mono"
                 />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3">
+              <label className="col-span-2 block space-y-1">
+                <span className="text-xs font-semibold text-[#6E6E73]">قراءة الفحص</span>
+                <input
+                  type="text"
+                  value={editReading}
+                  onChange={(e) => setEditReading(e.target.value)}
+                  placeholder="القراءة"
+                  className="w-full min-h-[42px] px-3 rounded-xl bg-[#F5F5F7] text-sm font-mono"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-[#6E6E73]">الوحدة</span>
+                <select
+                  value={editReadingUnit}
+                  onChange={(e) => setEditReadingUnit(e.target.value)}
+                  className="w-full min-h-[42px] px-3 rounded-xl bg-[#F5F5F7] text-sm font-mono"
+                >
+                  <option value="">بدون</option>
+                  <option value="MΩ">MΩ</option>
+                  <option value="Ω">Ω</option>
+                  <option value="V">V</option>
+                  <option value="N·m">N·m</option>
+                  <option value="A">A</option>
+                </select>
               </label>
             </div>
 
