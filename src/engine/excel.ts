@@ -752,11 +752,12 @@ export function mergeImportIntoProject(
 
       // Sync test statuses from explicit Excel test columns without erasing local history
       for (const tpl of templates) {
-        let test = existing.tests.find((t) => t.templateId === tpl.id);
+        const foundTest = existing.tests.find((t) => t.templateId === tpl.id);
         const excelTestStatus = row.testCellValues[tpl.id];
         const excelSubStatus = row.testSubValues[tpl.id];
-        if (!test) {
-          test = {
+        let targetTest: ComponentTest;
+        if (!foundTest) {
+          targetTest = {
             id: generateId('tst'),
             templateId: tpl.id,
             name: tpl.name,
@@ -770,22 +771,25 @@ export function mergeImportIntoProject(
             note: row.note,
             history: [],
           };
-          existing.tests.push(test);
-        } else if (excelTestStatus && excelTestStatus !== test.status) {
-          const prev = test.status;
-          test.status = excelTestStatus;
-          if (excelSubStatus) test.subStatus = excelSubStatus;
-          test.history.unshift({
-            id: generateId('hist'),
-            timestamp: new Date().toISOString(),
-            previousStatus: prev,
-            newStatus: excelTestStatus,
-            summary: `تحديث من ملف الإكسل: ${STATUS_LABEL_MAP[prev]} ← ${STATUS_LABEL_MAP[excelTestStatus]}`,
-          });
+          existing.tests.push(targetTest);
+        } else {
+          targetTest = foundTest;
+          if (excelTestStatus && excelTestStatus !== targetTest.status) {
+            const prev = targetTest.status;
+            targetTest.status = excelTestStatus;
+            if (excelSubStatus) targetTest.subStatus = excelSubStatus;
+            targetTest.history.unshift({
+              id: generateId('hist'),
+              timestamp: new Date().toISOString(),
+              previousStatus: prev,
+              newStatus: excelTestStatus,
+              summary: `تحديث من ملف الإكسل: ${STATUS_LABEL_MAP[prev]} ← ${STATUS_LABEL_MAP[excelTestStatus]}`,
+            });
+          }
         }
-        if (row.wirNumber && !test.wirNumber) test.wirNumber = row.wirNumber;
-        if (row.reviewCode && !test.reviewCode) test.reviewCode = row.reviewCode;
-        if (row.testDate && !test.testDate) test.testDate = row.testDate;
+        if (row.wirNumber && !targetTest.wirNumber) targetTest.wirNumber = row.wirNumber;
+        if (row.reviewCode && !targetTest.reviewCode) targetTest.reviewCode = row.reviewCode;
+        if (row.testDate && !targetTest.testDate) targetTest.testDate = row.testDate;
       }
 
       // Move component if system changed in Excel
@@ -1657,6 +1661,111 @@ export function buildDailyReportWorkbookBuffer(
   XLSX.utils.book_append_sheet(wb, s1, 'Inspected_Today');
   XLSX.utils.book_append_sheet(wb, s2, 'Failed');
   XLSX.utils.book_append_sheet(wb, s3, 'Ready_Tomorrow');
+
+  return XLSX.write(wb, { bookType: 'xlsx', type: 'array', cellStyles: true }) as ArrayBuffer;
+}
+
+/**
+ * Exports a filtered or selected subset of components from a system into a clean,
+ * ready-to-share Excel matrix (one row per component + dynamic columns per test name).
+ */
+export function buildFilteredComponentsWorkbookBuffer(
+  systemCode: string,
+  systemName: string,
+  components: ComponentItem[]
+): ArrayBuffer {
+  const wb = XLSX.utils.book_new();
+
+  // Collect ordered unique test names across exported components
+  const testNames: string[] = [];
+  const seenTestNames = new Set<string>();
+  for (const comp of components) {
+    const ordered = [...comp.tests].sort((a, b) => a.order - b.order);
+    for (const t of ordered) {
+      if (!seenTestNames.has(t.name)) {
+        seenTestNames.add(t.name);
+        testNames.push(t.name);
+      }
+    }
+  }
+
+  const headers = [
+    'System',
+    'Tag/Code',
+    'Name',
+    'Fed From (Panel)',
+    'Loop / Circuit',
+    'Location',
+    ...testNames,
+    'WIR',
+    'Review Code',
+    'Test Date',
+    'Reading',
+    'Note',
+  ];
+
+  const rows: string[][] = [headers];
+  for (const comp of components) {
+    const testByName = new Map<string, ComponentTest>();
+    for (const t of comp.tests) {
+      testByName.set(t.name, t);
+    }
+
+    const activeTest =
+      comp.tests.find((t) => t.wirNumber || t.reviewCode || t.reading) ?? comp.tests[0];
+    const allWirs = Array.from(new Set(comp.tests.map((t) => t.wirNumber).filter(Boolean))).join(', ');
+    const allNotes = Array.from(new Set(comp.tests.map((t) => t.note).filter(Boolean))).join(' | ');
+    const allReadings = comp.tests
+      .filter((t) => t.reading)
+      .map((t) => `${t.name}: ${t.reading}${t.readingUnit ? ` ${t.readingUnit}` : ''}`)
+      .join(' | ');
+
+    rows.push([
+      systemCode,
+      comp.code,
+      comp.name,
+      comp.parentCode || '',
+      comp.loopId || '',
+      comp.location || '',
+      ...testNames.map((tn) => {
+        const t = testByName.get(tn);
+        return t ? formatStatusForExcel(t.status) : '';
+      }),
+      allWirs,
+      activeTest?.reviewCode || '',
+      activeTest?.testDate || '',
+      allReadings,
+      allNotes,
+    ]);
+  }
+
+  const sheet = XLSX.utils.aoa_to_sheet(rows);
+  sheet['!cols'] = [
+    { wch: 12 },
+    { wch: 20 },
+    { wch: 28 },
+    { wch: 18 },
+    { wch: 16 },
+    { wch: 18 },
+    ...testNames.map(() => ({ wch: 16 })),
+    { wch: 16 },
+    { wch: 12 },
+    { wch: 13 },
+    { wch: 18 },
+    { wch: 28 },
+  ];
+
+  const safeSheetName = `${systemCode || 'Filtered'}`.replace(/[\\/*?:[\]]/g, '_').slice(0, 31) || 'Filtered';
+  XLSX.utils.book_append_sheet(wb, sheet, safeSheetName);
+
+  // Add a compact summary sheet for quick sharing
+  const summarySheet = XLSX.utils.aoa_to_sheet([
+    ['النظام', `${systemCode} — ${systemName}`],
+    ['عدد العناصر المصدّرة', components.length],
+    ['تاريخ التصدير', new Date().toISOString().slice(0, 10)],
+  ]);
+  summarySheet['!cols'] = [{ wch: 22 }, { wch: 36 }];
+  XLSX.utils.book_append_sheet(wb, summarySheet, 'Summary');
 
   return XLSX.write(wb, { bookType: 'xlsx', type: 'array', cellStyles: true }) as ArrayBuffer;
 }

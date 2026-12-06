@@ -1,11 +1,13 @@
 export type TestStatus =
   | 'not_started'
   | 'ready'
+  | 'in_progress'
   | 'invited'
   | 'done'
   | 'passed'
   | 'failed'
-  | 'retest';
+  | 'retest'
+  | 'na';
 
 export type ReviewCode = '' | 'A' | 'B' | 'C' | 'D';
 
@@ -68,6 +70,7 @@ export interface ExcelColumnMapping {
   plannedFinish: string;
   dependsOn: string;
   note: string;
+  reading?: string;
   /** Map from testTemplateId -> Excel column header name */
   testColumns: Record<string, string>;
 }
@@ -77,6 +80,7 @@ export interface StatusDefinition {
   label: string;
   shortLabel: string;
   order: number;
+  aliases?: string[];
 }
 
 export interface ProjectSetup {
@@ -106,12 +110,16 @@ export interface ComponentTest {
   order: number;
   required: boolean;
   status: TestStatus;
+  subStatus?: string;
   wirNumber: string;
   reviewCode: ReviewCode;
   testDate: string;
   plannedStart?: string;
   plannedFinish?: string;
   color?: string;
+  reading?: string;
+  readingUnit?: string;
+  updatedAt?: string;
   note: string;
   history: TestHistoryEntry[];
 }
@@ -201,6 +209,7 @@ export interface Project {
   createdAt: string;
   updatedAt: string;
   schemaVersion?: number;
+  deletedIds?: string[];
   setup: ProjectSetup;
   systems: SystemItem[];
   dependencies: DependencyRule[];
@@ -218,9 +227,9 @@ export interface ProjectTemplate {
 }
 
 export type AppScreen =
+  | 'today'
   | 'control'
   | 'schedule'
-  | 'wir'
   | 'projects'
   | 'setup'
   | 'import'

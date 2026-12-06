@@ -481,8 +481,8 @@ export function ScheduleView({
   const openRowDateModal = (row: GanttHierarchyRow) => {
     if (row.rowType !== 'system' && !row.componentId) return;
     setEditingRow(row);
-    setRowEditStart(row.plannedStart);
-    setRowEditFinish(row.plannedFinish);
+    setRowEditStart(row.plannedStart || schedule.todayIso);
+    setRowEditFinish(row.plannedFinish || addDays(schedule.todayIso, 5));
   };
 
   const handleSaveRowDates = (e: React.FormEvent) => {
@@ -557,6 +557,20 @@ export function ScheduleView({
   }, [selectedStage, schedule.stageLinks]);
 
   const renderTrackSegments = (row: GanttHierarchyRow, isMobile: boolean) => {
+    const isUnscheduled = row.isUnscheduled || !row.plannedStart || !row.plannedFinish;
+    if (isUnscheduled && row.segments.length === 0) {
+      return (
+        <button
+          type="button"
+          onClick={() => openRowDateModal(row)}
+          style={{ left: Math.max(8, todayOffsetPx) }}
+          className="absolute h-7 px-3 rounded-lg border border-dashed border-black/20 bg-black/[0.03] hover:bg-black/[0.06] text-[10.5px] font-medium text-[#6E6E73] whitespace-nowrap transition-colors"
+        >
+          غير مجدول — اضغط لتحديد التواريخ
+        </button>
+      );
+    }
+
     const isSummaryOnly = row.segments.length === 0;
 
     if (isSummaryOnly) {

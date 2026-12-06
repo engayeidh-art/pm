@@ -41,33 +41,72 @@ export function getStageColor(
 }
 
 export const DEFAULT_STATUSES: StatusDefinition[] = [
-  { key: 'not_started', label: 'لم يبدأ', shortLabel: 'مخطط', order: 1 },
-  { key: 'ready', label: 'جاهز للاختبار', shortLabel: 'جاهز', order: 2 },
-  { key: 'invited', label: 'تمت الدعوة (WIR)', shortLabel: 'WIR مقدّم', order: 3 },
-  { key: 'done', label: 'تم الفحص', shortLabel: 'تم الفحص', order: 4 },
-  { key: 'passed', label: 'ناجح ومعتمد', shortLabel: 'معتمد', order: 5 },
-  { key: 'failed', label: 'راسب', shortLabel: 'راسب', order: 6 },
-  { key: 'retest', label: 'إعادة فحص', shortLabel: 'إعادة فحص', order: 7 },
+  {
+    key: 'not_started',
+    label: 'لم يبدأ',
+    shortLabel: 'مخطط',
+    order: 1,
+    aliases: ['not started', 'pending', 'open', 'planned', 'مخطط'],
+  },
+  {
+    key: 'ready',
+    label: 'جاهز للاختبار',
+    shortLabel: 'جاهز',
+    order: 2,
+    aliases: ['ready', 'جاهز للتنفيذ'],
+  },
+  {
+    key: 'in_progress',
+    label: 'قيد التنفيذ',
+    shortLabel: 'قيد التنفيذ',
+    order: 3,
+    aliases: ['in progress', 'in-progress', 'wip', 'ongoing', 'invited', 'تمت الدعوة'],
+  },
+  {
+    key: 'passed',
+    label: 'ناجح ومعتمد',
+    shortLabel: 'معتمد',
+    order: 4,
+    aliases: ['passed', 'pass', 'approved', 'done', 'done - cxc signed', 'done - not signed', 'تم الفحص', 'مكتمل'],
+  },
+  {
+    key: 'failed',
+    label: 'راسب',
+    shortLabel: 'راسب',
+    order: 5,
+    aliases: ['failed', 'fail', 'rejected', 'retest', 'إعادة فحص'],
+  },
+  {
+    key: 'na',
+    label: 'لا ينطبق',
+    shortLabel: 'N/A',
+    order: 6,
+    aliases: ['n/a', 'na', 'not applicable', 'غير مطلوب', 'مستثنى'],
+  },
 ];
 
 export const STATUS_LABEL_MAP: Record<TestStatus, string> = {
   not_started: 'لم يبدأ',
   ready: 'جاهز',
+  in_progress: 'قيد التنفيذ',
   invited: 'تمت الدعوة',
   done: 'تم الفحص',
   passed: 'ناجح',
   failed: 'راسب',
   retest: 'إعادة فحص',
+  na: 'لا ينطبق',
 };
 
 export const STATUS_NEXT_QUICK_CYCLE: Record<TestStatus, TestStatus> = {
   not_started: 'ready',
-  ready: 'invited',
+  ready: 'in_progress',
+  in_progress: 'passed',
   invited: 'done',
   done: 'passed',
   passed: 'passed',
-  failed: 'retest',
-  retest: 'invited',
+  failed: 'in_progress',
+  retest: 'in_progress',
+  na: 'not_started',
 };
 
 export const DEFAULT_COMPONENT_TYPES: ComponentTypeDef[] = [
@@ -143,9 +182,9 @@ export const DEFAULT_TEST_TEMPLATES: Record<string, TestTemplate[]> = {
       defaultDurationDays: 1,
     },
     {
-      id: 'pnl_megger',
+      id: 'pnl_ir',
       name: 'Megger',
-      code: 'Megger',
+      code: 'IR',
       order: 3,
       required: true,
       requiresPrevious: true,
@@ -303,6 +342,7 @@ export const DEFAULT_EXCEL_MAPPING: ExcelColumnMapping = {
   plannedFinish: 'Planned Finish',
   dependsOn: 'Depends On',
   note: 'Note',
+  reading: 'Reading',
   testColumns: {
     cbl_pull: 'Pulling',
     cbl_megger: 'Megger',
@@ -310,7 +350,7 @@ export const DEFAULT_EXCEL_MAPPING: ExcelColumnMapping = {
     cbl_term: 'Termination',
     pnl_install: 'Install',
     pnl_torque: 'Torque',
-    pnl_megger: 'Panel Megger',
+    pnl_ir: 'Panel IR',
     pnl_func: 'Functional',
     pnl_atp: 'ATP',
     dev_install: 'Device Install',
@@ -435,7 +475,7 @@ export function createSampleProject(): Project {
         'Termination',
         'Install',
         'Torque',
-        'Panel Megger',
+        'Panel IR',
         'Functional',
         'ATP',
         'Device Install',
@@ -450,6 +490,7 @@ export function createSampleProject(): Project {
         'Planned Start',
         'Planned Finish',
         'Depends On',
+        'Reading',
         'Note',
       ],
     },

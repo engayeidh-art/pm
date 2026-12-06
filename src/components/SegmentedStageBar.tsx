@@ -4,19 +4,23 @@ import { ComponentTest, ReviewCode, TestStatus, TestTemplate } from '../types';
 import { getStageColor, STATUS_LABEL_MAP } from '../defaults';
 import { TestEvaluation } from '../engine/dependencies';
 
-export type VisualStageMode = 'planned' | 'submitted' | 'approved' | 'rejected';
+export type VisualStageMode = 'planned' | 'submitted' | 'approved' | 'rejected' | 'na';
 
 /**
- * Classifies a stage test into its 4 clear Apple visual states:
+ * Classifies a stage test into its clear Apple visual states:
+ * - na: not applicable -> muted neutral slate
  * - rejected: failed / retest / Code C / Code D -> Apple crimson with border ring
- * - approved: passed (or Code A / B with done/passed) -> solid stage color + ✓
- * - submitted: invited / done (WIR submitted) -> half-filled stage color
+ * - approved: passed -> solid stage color + ✓
+ * - submitted: in_progress / invited / done -> half-filled stage color
  * - planned: not_started / ready -> faded translucent stage color
  */
 export function resolveVisualStageMode(
   status: TestStatus,
   reviewCode: ReviewCode
 ): VisualStageMode {
+  if (status === 'na') {
+    return 'na';
+  }
   if (
     status === 'failed' ||
     status === 'retest' ||
@@ -28,7 +32,7 @@ export function resolveVisualStageMode(
   if (status === 'passed') {
     return 'approved';
   }
-  if (status === 'invited' || status === 'done') {
+  if (status === 'in_progress' || status === 'invited' || status === 'done') {
     return 'submitted';
   }
   return 'planned';
@@ -46,6 +50,14 @@ export function getSegmentStyle(
   textColor: string;
   ringClass: string;
 } {
+  if (mode === 'na') {
+    return {
+      background: 'rgba(142, 142, 147, 0.14)',
+      borderColor: 'rgba(142, 142, 147, 0.28)',
+      textColor: '#86868B',
+      ringClass: '',
+    };
+  }
   if (mode === 'rejected') {
     return {
       background: '#D70015',

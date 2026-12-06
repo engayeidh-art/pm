@@ -31,17 +31,35 @@ function isIsoDate(val?: string): val is string {
 
 /**
  * Distributes a component's planned date range evenly across its ordered stages
- * ONLY for stages that do not yet have explicit plannedStart/plannedFinish.
+ * ONLY when the component (or any of its tests) already has explicit planned dates.
+ * Always backfills calm Apple stage colors without fabricating dates for unscheduled items.
  */
 function ensureStageDates(
   comp: ComponentItem,
-  templates: TestTemplate[],
-  fallbackStart: string
+  templates: TestTemplate[]
 ): ComponentTest[] {
   if (comp.tests.length === 0) return comp.tests;
 
   const sorted = [...comp.tests].sort((a, b) => a.order - b.order);
-  const baseStart = isIsoDate(comp.plannedStart) ? comp.plannedStart : fallbackStart;
+  const hasExplicitAnyDate =
+    isIsoDate(comp.plannedStart) ||
+    isIsoDate(comp.plannedFinish) ||
+    sorted.some((t) => isIsoDate(t.plannedStart) || isIsoDate(t.plannedFinish));
+
+  if (!hasExplicitAnyDate) {
+    return comp.tests.map((t, idx) => {
+      const tpl = templates.find((x) => x.id === t.templateId);
+      const color = t.color || tpl?.color || getDefaultStageColor(Math.max(0, (t.order || idx + 1) - 1));
+      if (t.color === color) return t;
+      return { ...t, color };
+    });
+  }
+
+  const firstTestStart = sorted.find((t) => isIsoDate(t.plannedStart))?.plannedStart;
+  const baseStart = isIsoDate(comp.plannedStart)
+    ? comp.plannedStart
+    : firstTestStart || comp.plannedFinish!;
+
   const rawTotalDays =
     isIsoDate(comp.plannedStart) && isIsoDate(comp.plannedFinish)
       ? Math.max(sorted.length, diffDaysIso(comp.plannedStart, comp.plannedFinish))
@@ -96,6 +114,54 @@ function ensureStageDates(
 }
 
 /**
+ * Migrates legacy test statuses (invited -> in_progress, done -> passed with subStatus 'Done',
+ * retest -> failed with subStatus 'Retest') without losing wirNumber, reviewCode, testDate,
+ * note, or history.
+ */
+export function migrateProjectStatuses(project: Project): Project {
+  let changed = false;
+  const nextSystems = (project.systems || []).map((sys) => ({
+    ...sys,
+    components: (sys.components || []).map((comp) => ({
+      ...comp,
+      tests: (comp.tests || []).map((t) => {
+        if (t.status === 'invited') {
+          changed = true;
+          return {
+            ...t,
+            status: 'in_progress' as const,
+            subStatus: t.subStatus || 'Invited',
+          };
+        }
+        if (t.status === 'done') {
+          changed = true;
+          return {
+            ...t,
+            status: 'passed' as const,
+            subStatus: t.subStatus || 'Done',
+          };
+        }
+        if (t.status === 'retest') {
+          changed = true;
+          return {
+            ...t,
+            status: 'failed' as const,
+            subStatus: t.subStatus || 'Retest',
+          };
+        }
+        return t;
+      }),
+    })),
+  }));
+
+  if (!changed) return project;
+  return {
+    ...project,
+    systems: nextSystems,
+  };
+}
+
+/**
  * Pure, idempotent, zero-loss migration for any previously saved project
  * (including large real datasets like ELEC-V2 with 968 items & 3,174 tests).
  *
@@ -103,11 +169,10 @@ function ensureStageDates(
  * - NEVER deletes or overwrites user tests, statuses, WIR numbers, review codes, notes, or history.
  * - NEVER renames or alters user systems or custom test templates.
  * - Safely backfills missing stage colors, missing Excel mapping keys, invalid/empty typeId via inference,
- *   and missing per-stage planned dates so segmented bars & Gantt work immediately.
+ *   and missing per-stage planned dates ONLY for scheduled components.
  */
 export function migrateProjectSafely(project: Project): Project {
   const validTypeIds = new Set(project.setup.types.map((t) => t.id));
-  const todayIso = new Date().toISOString().slice(0, 10);
 
   // 1. Backfill calm Apple colors on existing testTemplates without removing or altering any template
   const nextTestTemplates: Record<string, TestTemplate[]> = {};
@@ -124,12 +189,12 @@ export function migrateProjectSafely(project: Project): Project {
     ...project.setup.mapping,
     plannedStart: project.setup.mapping?.plannedStart || 'Planned Start',
     plannedFinish: project.setup.mapping?.plannedFinish || 'Planned Finish',
+    reading: project.setup.mapping?.reading || 'Reading',
     testColumns: project.setup.mapping?.testColumns || {},
   };
 
   // 3. Upgrade each system & component with zero data loss
   const nextSystems = (project.systems || []).map((sys) => {
-    const sysStart = isIsoDate(sys.plannedStart) ? sys.plannedStart : todayIso;
     const nextComponents = (sys.components || []).map((comp) => {
       let resolvedTypeId = comp.typeId;
       if (!resolvedTypeId || !validTypeIds.has(resolvedTypeId)) {
@@ -138,7 +203,7 @@ export function migrateProjectSafely(project: Project): Project {
       }
 
       const tpls = nextTestTemplates[resolvedTypeId] ?? [];
-      const upgradedTests = ensureStageDates(comp, tpls, sysStart);
+      const upgradedTests = ensureStageDates(comp, tpls);
 
       return {
         ...comp,

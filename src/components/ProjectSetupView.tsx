@@ -70,6 +70,7 @@ const MAPPING_FIELDS: {
   { key: 'plannedStart', label: 'البداية المخططة (Planned Start)', hint: 'اسم عمود البداية المخططة' },
   { key: 'plannedFinish', label: 'النهاية المخططة (Planned Finish)', hint: 'اسم عمود النهاية المخططة' },
   { key: 'dependsOn', label: 'الارتباط (Depends On)', hint: 'اسم عمود الارتباط' },
+  { key: 'reading', label: 'قراءة الفحص (Reading)', hint: 'اسم عمود القراءة' },
   { key: 'note', label: 'الملاحظات (Note)', hint: 'اسم عمود الملاحظات' },
 ];
 
@@ -1278,7 +1279,7 @@ export function ProjectSetupView({
                 <label className="block text-xs font-semibold text-[#1D1D1F]">{field.label}</label>
                 {availableHeaders.length > 0 ? (
                   <select
-                    value={project.setup.mapping[field.key]}
+                    value={project.setup.mapping[field.key] ?? ''}
                     onChange={(e) => handleUpdateMappingField(field.key, e.target.value)}
                     className="w-full min-h-[44px] px-3 rounded-xl bg-[#F5F5F7] border border-black/[0.08] text-sm"
                   >
@@ -1289,8 +1290,8 @@ export function ProjectSetupView({
                       </option>
                     ))}
                     {project.setup.mapping[field.key] &&
-                      !availableHeaders.includes(project.setup.mapping[field.key]) && (
-                        <option value={project.setup.mapping[field.key]}>
+                      !availableHeaders.includes(project.setup.mapping[field.key] ?? '') && (
+                        <option value={project.setup.mapping[field.key] ?? ''}>
                           {project.setup.mapping[field.key]} (مخصّص)
                         </option>
                       )}
@@ -1298,7 +1299,7 @@ export function ProjectSetupView({
                 ) : (
                   <input
                     type="text"
-                    value={project.setup.mapping[field.key]}
+                    value={project.setup.mapping[field.key] ?? ''}
                     onChange={(e) => handleUpdateMappingField(field.key, e.target.value)}
                     placeholder={field.hint}
                     className="w-full min-h-[44px] px-3 rounded-xl bg-[#F5F5F7] border border-black/[0.08] text-sm"
