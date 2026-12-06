@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   Check,
+  Download,
   Lock,
   Search,
 } from 'lucide-react';
@@ -26,6 +27,7 @@ interface TodayViewProps {
   onGoToSchedule: () => void;
   onGoToImport: () => void;
   onGoToExport: () => void;
+  onDownloadDailyReport: () => void;
   onOpenGlobalSearch: () => void;
 }
 
@@ -47,6 +49,7 @@ export function TodayView({
   onGoToSchedule,
   onGoToImport,
   onGoToExport,
+  onDownloadDailyReport,
   onOpenGlobalSearch,
 }: TodayViewProps) {
   const [activeTab, setActiveTab] = useState<'today' | 'summary'>('today');
@@ -193,6 +196,15 @@ export function TodayView({
             ملخص
           </button>
         </div>
+
+        <button
+          type="button"
+          onClick={onDownloadDailyReport}
+          className="inline-flex items-center gap-2 min-h-[42px] px-4 rounded-full bg-white border border-black/[0.08] text-xs font-bold text-[#1D1D1F] hover:bg-black/[0.03]"
+        >
+          <Download className="w-4 h-4 text-[#0066CC]" />
+          <span>التقرير اليومي (Excel)</span>
+        </button>
       </div>
 
       {activeTab === 'summary' ? (

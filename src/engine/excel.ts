@@ -1491,3 +1491,118 @@ export function generateSampleWorkbookBuffer(): ArrayBuffer {
 
   return XLSX.write(wb, { bookType: 'xlsx', type: 'array', cellStyles: true }) as ArrayBuffer;
 }
+
+/**
+ * Exports a focused daily Excel report with 3 sheets:
+ * 1) Inspected_Today (فحوص اليوم)
+ * 2) Failed (الراسب)
+ * 3) Ready_Tomorrow (الجاهز لبكرة)
+ */
+export function buildDailyReportWorkbookBuffer(
+  project: Project,
+  evaluation: ReturnType<typeof evaluateProject>,
+  todayIso = new Date().toISOString().slice(0, 10)
+): ArrayBuffer {
+  const wb = XLSX.utils.book_new();
+  const headers = [
+    'System',
+    'Tag/Code',
+    'Name',
+    'Location',
+    'Test',
+    'Status',
+    'Reading',
+    'WIR',
+    'Review Code',
+    'Date',
+    'Note',
+  ];
+
+  const todayRows: string[][] = [headers];
+  for (const sys of project.systems) {
+    for (const comp of sys.components) {
+      for (const t of comp.tests) {
+        const updatedToday =
+          t.testDate === todayIso || (t.updatedAt && t.updatedAt.slice(0, 10) === todayIso);
+        if (updatedToday && t.status !== 'not_started') {
+          todayRows.push([
+            sys.code,
+            comp.code,
+            comp.name,
+            comp.location || '',
+            t.name,
+            STATUS_LABEL_MAP[t.status],
+            t.reading ? `${t.reading}${t.readingUnit ? ` ${t.readingUnit}` : ''}` : '',
+            t.wirNumber || '',
+            t.reviewCode || '',
+            t.testDate || todayIso,
+            t.note || '',
+          ]);
+        }
+      }
+    }
+  }
+
+  const failedRows: string[][] = [headers];
+  for (const item of evaluation.failedOrRetest) {
+    const t = item.test;
+    failedRows.push([
+      item.systemCode,
+      item.componentCode,
+      item.componentName,
+      '',
+      t.name,
+      STATUS_LABEL_MAP[t.status],
+      t.reading ? `${t.reading}${t.readingUnit ? ` ${t.readingUnit}` : ''}` : '',
+      t.wirNumber || '',
+      t.reviewCode || '',
+      t.testDate || '',
+      t.note || '',
+    ]);
+  }
+
+  const readyRows: string[][] = [headers];
+  for (const item of evaluation.readyToInvite) {
+    const t = item.test;
+    readyRows.push([
+      item.systemCode,
+      item.componentCode,
+      item.componentName,
+      '',
+      t.name,
+      STATUS_LABEL_MAP[t.status],
+      t.reading ? `${t.reading}${t.readingUnit ? ` ${t.readingUnit}` : ''}` : '',
+      t.wirNumber || '',
+      t.reviewCode || '',
+      t.testDate || '',
+      t.note || '',
+    ]);
+  }
+
+  const cols = [
+    { wch: 12 },
+    { wch: 16 },
+    { wch: 24 },
+    { wch: 16 },
+    { wch: 20 },
+    { wch: 14 },
+    { wch: 14 },
+    { wch: 14 },
+    { wch: 12 },
+    { wch: 12 },
+    { wch: 30 },
+  ];
+
+  const s1 = XLSX.utils.aoa_to_sheet(todayRows);
+  s1['!cols'] = cols;
+  const s2 = XLSX.utils.aoa_to_sheet(failedRows);
+  s2['!cols'] = cols;
+  const s3 = XLSX.utils.aoa_to_sheet(readyRows);
+  s3['!cols'] = cols;
+
+  XLSX.utils.book_append_sheet(wb, s1, 'Inspected_Today');
+  XLSX.utils.book_append_sheet(wb, s2, 'Failed');
+  XLSX.utils.book_append_sheet(wb, s3, 'Ready_Tomorrow');
+
+  return XLSX.write(wb, { bookType: 'xlsx', type: 'array', cellStyles: true }) as ArrayBuffer;
+}

@@ -55,6 +55,7 @@ import { evaluateProject } from './engine/dependencies';
 import { migrateProjectStatuses } from './engine/migration';
 import { evaluateProjectSchedule } from './engine/schedule';
 import {
+  buildDailyReportWorkbookBuffer,
   buildUpdatedWorkbookBuffer,
   computeExternalDiff,
   ExternalDiffSummary,
@@ -916,6 +917,13 @@ export default function App() {
     }
   };
 
+  const handleDownloadDailyReport = async () => {
+    if (!activeProject || !evaluation) return;
+    const today = new Date().toISOString().slice(0, 10);
+    const buffer = buildDailyReportWorkbookBuffer(activeProject, evaluation, today);
+    await shareOrDownloadWorkbook(buffer, `${activeProject.code}_Daily_${today}.xlsx`);
+  };
+
   const handleDownloadSampleExcel = () => {
     const buf = generateSampleWorkbookBuffer();
     downloadWorkbookBuffer(buf, 'sample-electrical-qaqc.xlsx');
@@ -1285,6 +1293,7 @@ export default function App() {
               onGoToSchedule={() => setScreen('schedule')}
               onGoToImport={() => setScreen('import')}
               onGoToExport={() => setScreen('export')}
+              onDownloadDailyReport={() => void handleDownloadDailyReport()}
               onOpenGlobalSearch={() => setGlobalSearchOpen(true)}
             />
           )}
