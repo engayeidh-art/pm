@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   Calendar,
-  ClipboardCheck,
+  Cloud,
   Download,
   FileSpreadsheet,
   FolderKanban,
@@ -34,9 +34,11 @@ import {
   STATUS_LABEL_MAP,
 } from './defaults';
 import {
+  CloudSyncConfig,
   deleteProject,
   deleteTemplate,
   getActiveProjectId,
+  getCloudSyncConfig,
   loadFileHandle,
   loadOriginalWorkbook,
   loadProjects,
@@ -46,11 +48,12 @@ import {
   saveProject,
   saveTemplate,
   setActiveProjectId,
+  setCloudSyncConfig,
   StoredFileHandleRecord,
+  syncProjectsWithCloud,
 } from './storage';
 import { evaluateProject } from './engine/dependencies';
-import { evaluateProjectSchedule, extractWirRegister } from './engine/schedule';
-import { WirLogUpdateAction } from './engine/wirPaste';
+import { evaluateProjectSchedule } from './engine/schedule';
 import {
   buildUpdatedWorkbookBuffer,
   computeExternalDiff,
@@ -71,7 +74,6 @@ import {
 import { SyncIndicator } from './components/SyncIndicator';
 import { ControlRoomView } from './components/ControlRoomView';
 import { ScheduleView } from './components/ScheduleView';
-import { WirRegisterView } from './components/WirRegisterView';
 import { ProjectsView } from './components/ProjectsView';
 import { ProjectSetupView } from './components/ProjectSetupView';
 import { ImportView } from './components/ImportView';
@@ -80,6 +82,7 @@ import { SystemTreeView } from './components/SystemTreeView';
 import { AttentionTab, AttentionView } from './components/AttentionView';
 import { ExportView } from './components/ExportView';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
+import { ModalPortal } from './components/ModalPortal';
 
 export default function App() {
   const [booting, setBooting] = useState(true);
@@ -89,13 +92,21 @@ export default function App() {
   const [screen, setScreen] = useState<AppScreen>('control');
   const [showMobileMenu, setShowMobileMenu] = useState(false);
 
-  // Navigation context for Tree, Schedule, Attention, WIR Batch Modal, and Global Search
+  // Navigation context for Tree, Schedule, Attention, and Global Search
   const [selectedSystemId, setSelectedSystemId] = useState<string | null>(null);
   const [highlightedSystemId, setHighlightedSystemId] = useState<string | null>(null);
   const [highlightedComponentId, setHighlightedComponentId] = useState<string | null>(null);
+  const [highlightedTestId, setHighlightedTestId] = useState<string | null>(null);
+  const [returnContext, setReturnContext] = useState<{ screen: AppScreen; label: string } | null>(null);
+  const [undoBulkSnapshot, setUndoBulkSnapshot] = useState<Project | null>(null);
   const [attentionInitialTab, setAttentionInitialTab] = useState<AttentionTab>('failed');
-  const [openWirBatchOnEnter, setOpenWirBatchOnEnter] = useState(false);
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
+
+  // Cloudflare Cloud Sync state
+  const [cloudModalOpen, setCloudModalOpen] = useState(false);
+  const [cloudCfg, setCloudCfg] = useState<CloudSyncConfig>({ workerUrl: '', syncKey: '' });
+  const [cloudSyncing, setCloudSyncing] = useState(false);
+  const [cloudStatusMsg, setCloudStatusMsg] = useState<string | null>(null);
 
   // Direct Excel File Sync state
   const [linkedHandleRecord, setLinkedHandleRecord] = useState<StoredFileHandleRecord | null>(null);
@@ -126,11 +137,6 @@ export default function App() {
 
   const scheduleEval = useMemo(
     () => (activeProject && evaluation ? evaluateProjectSchedule(activeProject, evaluation) : null),
-    [activeProject, evaluation]
-  );
-
-  const wirRegister = useMemo(
-    () => (activeProject && evaluation ? extractWirRegister(activeProject, evaluation) : null),
     [activeProject, evaluation]
   );
 
@@ -678,79 +684,18 @@ export default function App() {
     }));
   };
 
-  const handleBatchIssueWir = (
-    targets: { systemId: string; componentId: string; testId: string }[],
-    wirNumber: string,
-    testDate: string,
-    note: string
+  const handleBulkUpdateTests = (
+    updates: {
+      systemId: string;
+      componentId: string;
+      testId: string;
+      status: TestStatus;
+      testDate?: string;
+      note?: string;
+    }[]
   ) => {
-    const targetKeySet = new Set(targets.map((t) => `${t.systemId}:${t.componentId}:${t.testId}`));
-    const now = new Date().toISOString();
-
-    handleUpdateProject((prev) => ({
-      ...prev,
-      systems: prev.systems.map((sys) => ({
-        ...sys,
-        components: sys.components.map((comp) => {
-          const hasAny = comp.tests.some((t) =>
-            targetKeySet.has(`${sys.id}:${comp.id}:${t.id}`)
-          );
-          if (!hasAny) return comp;
-          return {
-            ...comp,
-            dirty: true,
-            tests: comp.tests.map((t) => {
-              if (!targetKeySet.has(`${sys.id}:${comp.id}:${t.id}`)) return t;
-              return {
-                ...t,
-                status: 'invited',
-                wirNumber,
-                testDate: testDate || t.testDate,
-                note: note || t.note,
-                history: [
-                  {
-                    id: generateId('hist'),
-                    timestamp: now,
-                    previousStatus: t.status,
-                    newStatus: 'invited',
-                    wirNumber,
-                    testDate,
-                    note,
-                    summary: `إصدار دعوة فحص ${wirNumber} (تمت الدعوة)`,
-                  },
-                  ...t.history,
-                ],
-              };
-            }),
-          };
-        }),
-      })),
-    }));
-  };
-
-  const handleUpdateWirReply = (
-    systemId: string,
-    componentId: string,
-    testId: string,
-    reviewCode: ReviewCode,
-    status: TestStatus
-  ) => {
-    const sys = activeProject?.systems.find((s) => s.id === systemId);
-    const comp = sys?.components.find((c) => c.id === componentId);
-    const test = comp?.tests.find((t) => t.id === testId);
-    if (!test) return;
-
-    handleUpdateTest(systemId, componentId, testId, {
-      status,
-      wirNumber: test.wirNumber,
-      reviewCode,
-      testDate: test.testDate || new Date().toISOString().slice(0, 10),
-      note: test.note,
-    });
-  };
-
-  const handleBatchApplyWirLogUpdates = (updates: WirLogUpdateAction[]) => {
-    if (updates.length === 0) return;
+    if (updates.length === 0 || !activeProject) return;
+    setUndoBulkSnapshot(structuredClone(activeProject));
     const byTestId = new Map(updates.map((u) => [u.testId, u]));
     const now = new Date().toISOString();
 
@@ -771,21 +716,17 @@ export default function App() {
               return {
                 ...t,
                 status: upd.status,
-                wirNumber: upd.wirNumber || t.wirNumber,
-                reviewCode: upd.reviewCode || t.reviewCode,
-                testDate: upd.testDate || t.testDate,
-                note: upd.note || t.note,
+                testDate: upd.testDate ?? t.testDate,
+                note: upd.note !== undefined ? upd.note : t.note,
                 history: [
                   {
                     id: generateId('hist'),
                     timestamp: now,
                     previousStatus: prevStatus,
                     newStatus: upd.status,
-                    wirNumber: upd.wirNumber || t.wirNumber,
-                    reviewCode: upd.reviewCode || t.reviewCode,
-                    testDate: upd.testDate || t.testDate,
-                    note: upd.note || t.note,
-                    summary: `تحديث سريع من سجل WIR: ${STATUS_LABEL_MAP[prevStatus]} ← ${STATUS_LABEL_MAP[upd.status]}`,
+                    testDate: upd.testDate ?? t.testDate,
+                    note: upd.note ?? t.note,
+                    summary: `تحديث جماعي: ${STATUS_LABEL_MAP[prevStatus]} ← ${STATUS_LABEL_MAP[upd.status]}`,
                   },
                   ...t.history,
                 ],
@@ -795,6 +736,39 @@ export default function App() {
         }),
       })),
     }));
+  };
+
+  const handleUndoBulk = () => {
+    if (!undoBulkSnapshot) return;
+    const restored = undoBulkSnapshot;
+    setUndoBulkSnapshot(null);
+    handleUpdateProject(() => restored);
+  };
+
+  const handleRunCloudSync = async (overrideCfg?: CloudSyncConfig) => {
+    setCloudSyncing(true);
+    setCloudStatusMsg(null);
+    try {
+      if (overrideCfg) {
+        await setCloudSyncConfig(overrideCfg);
+        setCloudCfg(overrideCfg);
+      }
+      const res = await syncProjectsWithCloud(projects);
+      if (!res) {
+        setCloudStatusMsg('يرجى إدخال رابط Cloudflare Worker أولاً.');
+        return;
+      }
+      setProjects(res.projects);
+      if (!activeProjectId && res.projects[0]) {
+        setActiveProjId(res.projects[0].id);
+        await setActiveProjectId(res.projects[0].id);
+      }
+      setCloudStatusMsg(`تمت المزامنة بنجاح (${res.syncedAt.slice(11, 19)})`);
+    } catch (err) {
+      setCloudStatusMsg(err instanceof Error ? err.message : 'تعذرت المزامنة');
+    } finally {
+      setCloudSyncing(false);
+    }
   };
 
   const handleUpdateBulkQty = (
@@ -896,24 +870,33 @@ export default function App() {
     setScreen('export');
   };
 
-  const handleJumpToTarget = (systemId: string, componentId?: string) => {
+  const SCREEN_LABELS: Partial<Record<AppScreen, string>> = {
+    control: 'غرفة التحكم',
+    schedule: 'الجدول الزمني',
+    attention: 'المتابعة والأولويات',
+    systems: 'الأنظمة',
+  };
+
+  const handleJumpToTarget = (
+    systemId: string,
+    componentId?: string,
+    testId?: string
+  ) => {
+    if (screen !== 'tree') {
+      const label = SCREEN_LABELS[screen];
+      setReturnContext(label ? { screen, label } : null);
+    }
     setSelectedSystemId(systemId);
     setHighlightedSystemId(systemId);
     setHighlightedComponentId(componentId ?? null);
+    setHighlightedTestId(testId ?? null);
     setScreen('tree');
-    if (componentId) {
-      window.setTimeout(() => setHighlightedComponentId(null), 3500);
-    }
   };
 
   const handleJumpToSchedule = (systemId: string, componentId?: string) => {
     setHighlightedSystemId(systemId);
     setHighlightedComponentId(componentId ?? null);
     setScreen('schedule');
-    window.setTimeout(() => {
-      setHighlightedSystemId(null);
-      setHighlightedComponentId(null);
-    }, 4500);
   };
 
   const selectedSystem = useMemo(() => {
@@ -951,15 +934,6 @@ export default function App() {
       disabled: !activeProject,
     },
     {
-      key: 'wir',
-      label: 'سجل WIR',
-      mobileLabel: 'WIR',
-      icon: <ClipboardCheck className="w-5 h-5" />,
-      badge: wirRegister?.totals.totalPackages || 0,
-      badgeTone: 'blue',
-      disabled: !activeProject,
-    },
-    {
       key: 'systems',
       label: 'الأنظمة والشجرة',
       mobileLabel: 'الأنظمة',
@@ -968,8 +942,8 @@ export default function App() {
     },
     {
       key: 'attention',
-      label: 'تحتاج انتباه',
-      mobileLabel: 'انتباه',
+      label: 'المتابعة والأولويات',
+      mobileLabel: 'المتابعة',
       icon: <AlertTriangle className="w-5 h-5" />,
       badge: evaluation ? evaluation.totals.attentionCount : 0,
       badgeTone: 'red',
@@ -1006,7 +980,7 @@ export default function App() {
 
   // Primary 4 mobile bottom tabs + 5th "المزيد" drawer for secondary screens
   const mobilePrimaryTabs = [navItems[0], navItems[1], navItems[2], navItems[3]];
-  const mobileDrawerItems = [navItems[4], navItems[5], navItems[6], navItems[7], navItems[8]];
+  const mobileDrawerItems = [navItems[4], navItems[5], navItems[6], navItems[7]];
 
   if (booting) {
     return (
@@ -1058,7 +1032,7 @@ export default function App() {
                 >
                   <span className="flex items-center gap-2 truncate">
                     <Search className="w-3.5 h-3.5 text-[#0066CC] shrink-0" />
-                    <span className="truncate font-medium text-[#1D1D1F]">بحث عن جهاز أو WIR...</span>
+                    <span className="truncate font-medium text-[#1D1D1F]">بحث عن معلومة أو جهاز...</span>
                   </span>
                   <kbd className="font-mono text-[10px] text-[#86868B] shrink-0">⌘K</kbd>
                 </button>
@@ -1115,6 +1089,19 @@ export default function App() {
               onAction={handleSyncIndicatorClick}
             />
           )}
+          <button
+            type="button"
+            onClick={async () => {
+              const existing = await getCloudSyncConfig();
+              if (existing) setCloudCfg(existing);
+              setCloudStatusMsg(null);
+              setCloudModalOpen(true);
+            }}
+            className="w-full flex items-center gap-2.5 min-h-[42px] px-3 rounded-xl text-[13px] font-medium text-[#1D1D1F] hover:bg-black/[0.04] transition-colors"
+          >
+            <Cloud className="w-4 h-4 text-[#0066CC] shrink-0" />
+            <span>مزامنة Cloudflare</span>
+          </button>
           <a
             href="/logout"
             className="w-full flex items-center gap-2.5 min-h-[42px] px-3 rounded-xl text-[13px] font-medium text-[#6E6E73] hover:text-[#D70015] hover:bg-[#D70015]/[0.06] transition-colors"
@@ -1188,28 +1175,26 @@ export default function App() {
             </div>
           )}
 
-          {screen === 'control' && activeProject && evaluation && scheduleEval && wirRegister && (
+          {screen === 'control' && activeProject && evaluation && scheduleEval && (
             <ControlRoomView
               project={activeProject}
               evaluation={evaluation}
               schedule={scheduleEval}
-              wirRegister={wirRegister}
               onOpenSystem={(sysId) => {
                 setSelectedSystemId(sysId);
                 setHighlightedComponentId(null);
+                setHighlightedTestId(null);
+                setReturnContext({ screen: 'control', label: 'غرفة التحكم' });
                 setScreen('tree');
               }}
               onJumpToComponent={handleJumpToTarget}
               onGoToSchedule={() => setScreen('schedule')}
-              onGoToWir={(openBatch) => {
-                setOpenWirBatchOnEnter(Boolean(openBatch));
-                setScreen('wir');
-              }}
               onGoToAttention={(tab) => {
                 if (tab) setAttentionInitialTab(tab);
                 setScreen('attention');
               }}
               onGoToImport={() => setScreen('import')}
+              onGoToExport={() => setScreen('export')}
               onOpenGlobalSearch={() => setGlobalSearchOpen(true)}
             />
           )}
@@ -1222,21 +1207,6 @@ export default function App() {
               highlightedComponentId={highlightedComponentId}
               onUpdateScheduleDates={handleUpdateScheduleDates}
               onJumpToComponent={handleJumpToTarget}
-            />
-          )}
-
-          {screen === 'wir' && activeProject && evaluation && scheduleEval && wirRegister && (
-            <WirRegisterView
-              project={activeProject}
-              schedule={scheduleEval}
-              wirRegister={wirRegister}
-              evaluation={evaluation}
-              autoOpenBatchModal={openWirBatchOnEnter}
-              onConsumeAutoOpen={() => setOpenWirBatchOnEnter(false)}
-              onJumpToComponent={handleJumpToTarget}
-              onBatchIssueWir={handleBatchIssueWir}
-              onUpdateWirReply={handleUpdateWirReply}
-              onBatchApplyWirLogUpdates={handleBatchApplyWirLogUpdates}
             />
           )}
 
@@ -1295,9 +1265,23 @@ export default function App() {
               system={selectedSystem}
               evaluation={evaluation}
               highlightedComponentId={highlightedComponentId}
-              onBackToSystems={() => setScreen('systems')}
+              highlightedTestId={highlightedTestId}
+              returnLabel={returnContext?.label ?? null}
+              onReturnBack={() => {
+                if (returnContext) {
+                  setScreen(returnContext.screen);
+                  setReturnContext(null);
+                }
+              }}
+              onBackToSystems={() => {
+                setReturnContext(null);
+                setScreen('systems');
+              }}
               onJumpToTarget={handleJumpToTarget}
               onUpdateTest={handleUpdateTest}
+              onBulkUpdateTests={handleBulkUpdateTests}
+              canUndoBulk={Boolean(undoBulkSnapshot)}
+              onUndoBulk={handleUndoBulk}
               onUpdateBulkQty={handleUpdateBulkQty}
               onAddComponent={handleAddComponent}
             />
@@ -1308,15 +1292,6 @@ export default function App() {
               evaluation={evaluation}
               initialTab={attentionInitialTab}
               onJumpToComponent={handleJumpToTarget}
-              onQuickInviteTest={(sysId, compId, testId, note) =>
-                handleUpdateTest(sysId, compId, testId, {
-                  status: 'invited',
-                  wirNumber: '',
-                  reviewCode: '',
-                  testDate: new Date().toISOString().slice(0, 10),
-                  note,
-                })
-              }
               onQuickUpdateStatus={(sysId, compId, testId, newStatus) => {
                 const sys = activeProject.systems.find((s) => s.id === sysId);
                 const comp = sys?.components.find((c) => c.id === compId);
@@ -1326,7 +1301,7 @@ export default function App() {
                   status: newStatus,
                   wirNumber: test.wirNumber,
                   reviewCode: test.reviewCode,
-                  testDate: test.testDate,
+                  testDate: test.testDate || new Date().toISOString().slice(0, 10),
                   note: test.note,
                 });
               }}
@@ -1500,9 +1475,15 @@ export default function App() {
         />
       )}
 
-      {/* External Excel File Change Diff & Merge Modal */}
-      {externalDiffModal && (
-        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
+      {/* External Excel File Change Diff & Merge Modal (via Portal) */}
+      <ModalPortal
+        open={Boolean(externalDiffModal)}
+        onClose={() => {
+          setExternalDiffModal(null);
+          setSyncState('saved');
+        }}
+      >
+        {externalDiffModal && (
           <div className="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl border border-black/[0.08] p-6 space-y-4">
             <div className="flex items-center gap-2 text-[#0055D4]">
               <RefreshCw className="w-5 h-5" />
@@ -1540,28 +1521,6 @@ export default function App() {
               </div>
             </div>
 
-            {(externalDiffModal.diff.addedCodes.length > 0 ||
-              externalDiffModal.diff.modifiedCodes.length > 0) && (
-              <div className="text-xs text-[#6E6E73] max-h-28 overflow-y-auto space-y-1">
-                {externalDiffModal.diff.addedCodes.length > 0 && (
-                  <div>
-                    <span className="font-semibold text-[#1D1D1F]">جديد: </span>
-                    <span className="font-mono">
-                      {externalDiffModal.diff.addedCodes.slice(0, 8).join(', ')}
-                    </span>
-                  </div>
-                )}
-                {externalDiffModal.diff.modifiedCodes.length > 0 && (
-                  <div>
-                    <span className="font-semibold text-[#1D1D1F]">معدّل: </span>
-                    <span className="font-mono">
-                      {externalDiffModal.diff.modifiedCodes.slice(0, 8).join(', ')}
-                    </span>
-                  </div>
-                )}
-              </div>
-            )}
-
             <div className="flex items-center justify-end gap-2 pt-2">
               <button
                 type="button"
@@ -1582,8 +1541,81 @@ export default function App() {
               </button>
             </div>
           </div>
+        )}
+      </ModalPortal>
+
+      {/* Cloudflare Personal Sync Modal (via Portal) */}
+      <ModalPortal open={cloudModalOpen} onClose={() => setCloudModalOpen(false)}>
+        <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Cloud className="w-5 h-5 text-[#0066CC]" />
+              <h2 className="text-base font-bold text-[#1D1D1F]">مزامنة Cloudflare الشخصية</h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCloudModalOpen(false)}
+              className="min-h-[34px] min-w-[34px] rounded-full bg-black/[0.05] flex items-center justify-center"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <p className="text-xs text-[#6E6E73] leading-relaxed">
+            اربط التطبيق بـ Cloudflare Worker الخاص بك لمزامنة مشاريعك بين اللابتوب والجوال تلقائياً بدون فقدان أي بيانات.
+          </p>
+
+          <label className="block space-y-1">
+            <span className="text-xs font-semibold text-[#6E6E73]">رابط Worker</span>
+            <input
+              type="url"
+              value={cloudCfg.workerUrl}
+              onChange={(e) => setCloudCfg((c) => ({ ...c, workerUrl: e.target.value }))}
+              className="w-full min-h-[42px] px-3 rounded-xl bg-[#F5F5F7] text-xs font-mono"
+            />
+          </label>
+
+          <label className="block space-y-1">
+            <span className="text-xs font-semibold text-[#6E6E73]">مفتاح المزامنة الشخصي (Sync Key)</span>
+            <input
+              type="password"
+              value={cloudCfg.syncKey}
+              onChange={(e) => setCloudCfg((c) => ({ ...c, syncKey: e.target.value }))}
+              className="w-full min-h-[42px] px-3 rounded-xl bg-[#F5F5F7] text-xs font-mono"
+            />
+          </label>
+
+          {cloudCfg.lastSyncedAt && (
+            <div className="text-[11px] text-[#6E6E73] font-mono">
+              آخر مزامنة: {cloudCfg.lastSyncedAt}
+            </div>
+          )}
+
+          {cloudStatusMsg && (
+            <div className="p-2.5 rounded-xl bg-[#F5F5F7] text-xs font-semibold text-[#1D1D1F]">
+              {cloudStatusMsg}
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setCloudModalOpen(false)}
+              className="min-h-[40px] px-4 rounded-xl bg-[#F5F5F7] text-xs font-semibold"
+            >
+              إغلاق
+            </button>
+            <button
+              type="button"
+              disabled={cloudSyncing}
+              onClick={() => void handleRunCloudSync(cloudCfg)}
+              className="min-h-[40px] px-5 rounded-xl bg-[#0066CC] text-white text-xs font-bold disabled:opacity-50"
+            >
+              {cloudSyncing ? 'جاري المزامنة...' : 'حفظ ومزامنة الآن'}
+            </button>
+          </div>
         </div>
-      )}
+      </ModalPortal>
     </div>
   );
 }

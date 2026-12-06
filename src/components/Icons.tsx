@@ -73,6 +73,20 @@ export function getStatusVisual(status: TestStatus): {
         border: 'border-[#0055D4]/25',
         symbol: '●',
       };
+    case 'in_progress':
+      return {
+        text: 'text-[#0F766E]',
+        bg: 'bg-[#0F766E]/[0.08]',
+        border: 'border-[#0F766E]/25',
+        symbol: '◐',
+      };
+    case 'na':
+      return {
+        text: 'text-[#86868B]',
+        bg: 'bg-black/[0.03]',
+        border: 'border-black/[0.08]',
+        symbol: '—',
+      };
     case 'invited':
       return {
         text: 'text-[#4338CA]',

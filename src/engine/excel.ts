@@ -137,18 +137,28 @@ export function autoDetectMapping(headers: string[], setup: ProjectSetup): Excel
     return fallback;
   };
 
+  const hasWholeToken = (haystack: string, needle: string): boolean => {
+    if (!needle) return false;
+    const tokens = haystack.split(' ').filter(Boolean);
+    const needleTokens = needle.split(' ').filter(Boolean);
+    if (needleTokens.length === 1) {
+      return tokens.includes(needleTokens[0]);
+    }
+    return haystack === needle || ` ${haystack} `.includes(` ${needle} `);
+  };
+
   const testColumns: Record<string, string> = {};
   for (const templates of Object.values(setup.testTemplates)) {
     for (const tpl of templates) {
       const codeNorm = normalizeHeader(tpl.code);
       const nameNorm = normalizeHeader(tpl.name);
-      const match = normalizedHeaders.find(
-        (h) =>
-          h.norm === codeNorm ||
-          h.norm === nameNorm ||
-          (codeNorm.length >= 2 && h.norm.includes(codeNorm)) ||
-          (nameNorm.length >= 4 && h.norm.includes(nameNorm))
-      );
+      const match =
+        normalizedHeaders.find((h) => h.norm === codeNorm || h.norm === nameNorm) ??
+        normalizedHeaders.find(
+          (h) =>
+            (codeNorm.length >= 2 && hasWholeToken(h.norm, codeNorm)) ||
+            (nameNorm.length >= 4 && hasWholeToken(h.norm, nameNorm))
+        );
       if (match) {
         testColumns[tpl.id] = match.raw;
       }
@@ -197,7 +207,13 @@ export function parseStatusValue(raw: unknown): TestStatus {
   if (['done', 'tested', 'inspected', 'منفذ', 'تم الفحص'].includes(s)) {
     return 'done';
   }
-  if (['ready', 'جاهز'].includes(s)) {
+  if (['na', 'n/a', 'not applicable', 'لا ينطبق', 'غير مطلوب', 'مستثنى'].includes(s)) {
+    return 'na';
+  }
+  if (['in progress', 'in_progress', 'in-progress', 'wip', 'ongoing', 'قيد التنفيذ', 'جاري', 'تحت التنفيذ'].includes(s)) {
+    return 'in_progress';
+  }
+  if (['ready', 'جاهز', 'جاهز للتنفيذ'].includes(s)) {
     return 'ready';
   }
   return 'not_started';
@@ -215,6 +231,10 @@ export function formatStatusForExcel(status: TestStatus): string {
       return 'Invited';
     case 'done':
       return 'Done';
+    case 'in_progress':
+      return 'In Progress';
+    case 'na':
+      return 'N/A';
     case 'ready':
       return 'Ready';
     default:

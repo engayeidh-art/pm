@@ -45,6 +45,8 @@ export interface ScheduleBarItem {
   plannedFinish: string;
   forecastStart: string;
   forecastFinish: string;
+  isUnscheduled: boolean;
+  dateSource: 'explicit' | 'derived' | 'unscheduled';
   durationDays: number;
   slippageDays: number;
   totalFloatDays: number;
@@ -73,6 +75,7 @@ export interface ProjectScheduleEvaluation {
   criticalPathCount: number;
   overdueCount: number;
   lookaheadCount: number;
+  unscheduledCount: number;
   systemBars: Record<string, ScheduleBarItem>;
   componentBars: Record<string, ScheduleBarItem>;
   rows: ScheduleBarItem[];
@@ -129,60 +132,58 @@ function calcElapsedPlannedPercent(startIso: string, finishIso: string, todayIso
 }
 
 function resolveComponentBaseline(
-  comp: ComponentItem,
-  sysFallbackStart: string,
-  indexInSys: number
-): { start: string; finish: string } {
+  comp: ComponentItem
+): { start: string; finish: string; isUnscheduled: boolean; dateSource: 'explicit' | 'derived' | 'unscheduled' } {
   const explicitStart = parseIsoDate(comp.plannedStart) ? comp.plannedStart! : null;
   const explicitFinish = parseIsoDate(comp.plannedFinish) ? comp.plannedFinish! : null;
 
   if (explicitStart && explicitFinish) {
-    const validFinish = diffDays(explicitStart, explicitFinish) >= 1 ? explicitFinish : addDays(explicitStart, 2);
-    return { start: explicitStart, finish: validFinish };
+    const validFinish = diffDays(explicitStart, explicitFinish) >= 1 ? explicitFinish : addDays(explicitStart, 1);
+    return { start: explicitStart, finish: validFinish, isUnscheduled: false, dateSource: 'explicit' };
+  }
+  if (explicitStart) {
+    return { start: explicitStart, finish: addDays(explicitStart, 2), isUnscheduled: false, dateSource: 'explicit' };
+  }
+  if (explicitFinish) {
+    return { start: addDays(explicitFinish, -2), finish: explicitFinish, isUnscheduled: false, dateSource: 'explicit' };
   }
 
-  // Infer from actual test dates if present
-  const testDates = comp.tests
-    .map((t) => t.testDate)
-    .filter((d) => Boolean(parseIsoDate(d)))
-    .sort();
-
-  const inferredStart = explicitStart ?? testDates[0] ?? addDays(sysFallbackStart, indexInSys * 2);
-  const inferredFinish =
-    explicitFinish ??
-    (testDates.length > 0 && diffDays(inferredStart, testDates[testDates.length - 1]) >= 2
-      ? testDates[testDates.length - 1]
-      : addDays(inferredStart, Math.max(3, comp.tests.length * 2)));
-
-  return { start: inferredStart, finish: inferredFinish };
+  // Honest scheduling: do NOT fabricate baseline dates when none exist
+  return { start: '', finish: '', isUnscheduled: true, dateSource: 'unscheduled' };
 }
 
 function resolveSystemBaseline(
   sys: SystemItem,
-  compBaselines: Map<string, { start: string; finish: string }>,
-  defaultStart: string
-): { start: string; finish: string } {
+  compBaselines: Map<string, { start: string; finish: string; isUnscheduled: boolean; dateSource: 'explicit' | 'derived' | 'unscheduled' }>
+): { start: string; finish: string; isUnscheduled: boolean; dateSource: 'explicit' | 'derived' | 'unscheduled' } {
   const starts: string[] = [];
   const finishes: string[] = [];
+  const hasExplicitSys = Boolean(parseIsoDate(sys.plannedStart) || parseIsoDate(sys.plannedFinish));
   if (parseIsoDate(sys.plannedStart)) starts.push(sys.plannedStart!);
   if (parseIsoDate(sys.plannedFinish)) finishes.push(sys.plannedFinish!);
 
   for (const comp of sys.components) {
     const b = compBaselines.get(comp.id);
-    if (b) {
+    if (b && !b.isUnscheduled) {
       starts.push(b.start);
       finishes.push(b.finish);
     }
   }
 
+  if (starts.length === 0 && finishes.length === 0) {
+    return { start: '', finish: '', isUnscheduled: true, dateSource: 'unscheduled' };
+  }
+
   starts.sort();
   finishes.sort();
 
-  const start = starts[0] ?? defaultStart;
-  const finish = finishes[finishes.length - 1] ?? addDays(start, 10);
+  const start = starts[0] ?? addDays(finishes[0], -5);
+  const finish = finishes[finishes.length - 1] ?? addDays(start, 5);
   return {
     start,
-    finish: diffDays(start, finish) >= 1 ? finish : addDays(start, 5),
+    finish: diffDays(start, finish) >= 1 ? finish : addDays(start, 1),
+    isUnscheduled: false,
+    dateSource: hasExplicitSys ? 'explicit' : 'derived',
   };
 }
 
@@ -198,21 +199,21 @@ export function evaluateProjectSchedule(
   const todayIso = todayOverride ?? getTodayIso();
   const depEval = existingEval ?? evaluateProject(project);
 
-  const defaultAnchor = addDays(todayIso, -7);
+  // 1. Resolve baseline dates for all components & systems (honest: no fabricated dates)
+  const compBaselines = new Map<
+    string,
+    { start: string; finish: string; isUnscheduled: boolean; dateSource: 'explicit' | 'derived' | 'unscheduled' }
+  >();
+  const sysBaselines = new Map<
+    string,
+    { start: string; finish: string; isUnscheduled: boolean; dateSource: 'explicit' | 'derived' | 'unscheduled' }
+  >();
 
-  // 1. Resolve baseline dates for all components & systems
-  const compBaselines = new Map<string, { start: string; finish: string }>();
-  const sysBaselines = new Map<string, { start: string; finish: string }>();
-
-  project.systems.forEach((sys, sIdx) => {
-    const sysSeedStart = parseIsoDate(sys.plannedStart)
-      ? sys.plannedStart!
-      : addDays(defaultAnchor, sIdx * 7);
-
-    sys.components.forEach((comp, cIdx) => {
-      compBaselines.set(comp.id, resolveComponentBaseline(comp, sysSeedStart, cIdx));
+  project.systems.forEach((sys) => {
+    sys.components.forEach((comp) => {
+      compBaselines.set(comp.id, resolveComponentBaseline(comp));
     });
-    sysBaselines.set(sys.id, resolveSystemBaseline(sys, compBaselines, sysSeedStart));
+    sysBaselines.set(sys.id, resolveSystemBaseline(sys, compBaselines));
   });
 
   // 2. Build system-to-system dependency graph (from depends on to)
@@ -231,11 +232,15 @@ export function evaluateProjectSchedule(
     }
   }
 
-  // 3. Component forecast dates (incomplete overdue items push their forecast past today + remaining work)
+  // 3. Component forecast dates (only for scheduled components)
   const compForecasts = new Map<string, { start: string; finish: string; slippage: number }>();
   for (const sys of project.systems) {
     for (const comp of sys.components) {
       const base = compBaselines.get(comp.id)!;
+      if (base.isUnscheduled) {
+        compForecasts.set(comp.id, { start: '', finish: '', slippage: 0 });
+        continue;
+      }
       const cEval = depEval.components[comp.id];
       const complete = cEval?.isComplete ?? false;
 
@@ -244,7 +249,9 @@ export function evaluateProjectSchedule(
         const hasFailure = comp.tests.some(
           (t) => t.status === 'failed' || t.status === 'retest' || t.reviewCode === 'C' || t.reviewCode === 'D'
         );
-        const remainingTests = comp.tests.filter((t) => t.required && t.status !== 'passed').length;
+        const remainingTests = comp.tests.filter(
+          (t) => t.required && t.status !== 'passed' && t.status !== 'na'
+        ).length;
         const minNeededFinish = addDays(todayIso, Math.max(1, remainingTests + (hasFailure ? 2 : 0)));
         if (diffDays(base.finish, minNeededFinish) > 0) {
           forecastFinish = minNeededFinish;
@@ -260,15 +267,19 @@ export function evaluateProjectSchedule(
     }
   }
 
-  // 4. Forward pass on systems (respecting cross-system dependencies)
+  // 4. Forward pass on systems (respecting cross-system dependencies, skipping unscheduled)
   const sysForecasts = new Map<string, { start: string; finish: string; duration: number }>();
   for (const sys of project.systems) {
     const base = sysBaselines.get(sys.id)!;
+    if (base.isUnscheduled) {
+      sysForecasts.set(sys.id, { start: '', finish: '', duration: 0 });
+      continue;
+    }
     const duration = Math.max(1, diffDays(base.start, base.finish));
     let maxCompFinish = base.finish;
     for (const comp of sys.components) {
       const cf = compForecasts.get(comp.id);
-      if (cf && diffDays(maxCompFinish, cf.finish) > 0) {
+      if (cf && cf.finish && diffDays(maxCompFinish, cf.finish) > 0) {
         maxCompFinish = cf.finish;
       }
     }
@@ -279,26 +290,30 @@ export function evaluateProjectSchedule(
   const nSys = project.systems.length;
   for (let iter = 0; iter < Math.max(1, nSys); iter++) {
     for (const sys of project.systems) {
+      const base = sysBaselines.get(sys.id)!;
+      if (base.isUnscheduled) continue;
       const prereqs = sysPrereqs.get(sys.id) ?? [];
       const cur = sysForecasts.get(sys.id)!;
       for (const prereqId of prereqs) {
         const prereqEv = depEval.systems[prereqId];
+        const prereqBase = sysBaselines.get(prereqId);
         const prereqF = sysForecasts.get(prereqId);
-        if (!prereqF) continue;
+        if (!prereqF || prereqBase?.isUnscheduled || !prereqF.finish) continue;
         // If prerequisite system is not yet complete, dependent system cannot finish before prereq finishes + 2 days
         if (!prereqEv?.isComplete) {
           const minDepFinish = addDays(prereqF.finish, 2);
           if (diffDays(cur.finish, minDepFinish) > 0) {
             const shift = diffDays(cur.finish, minDepFinish);
             cur.finish = minDepFinish;
-            // Propagate system slippage into incomplete components of this dependent system
+            // Propagate system slippage into incomplete scheduled components of this dependent system
             for (const comp of sys.components) {
+              const baseC = compBaselines.get(comp.id)!;
+              if (baseC.isUnscheduled) continue;
               const cEval = depEval.components[comp.id];
               const cf = compForecasts.get(comp.id);
-              if (cf && !cEval?.isComplete && diffDays(cf.finish, minDepFinish) > 0) {
+              if (cf && !cEval?.isComplete && cf.finish && diffDays(cf.finish, minDepFinish) > 0) {
                 const newFin = addDays(cf.finish, Math.min(shift, diffDays(cf.finish, minDepFinish)));
                 cf.finish = newFin;
-                const baseC = compBaselines.get(comp.id)!;
                 cf.slippage = Math.max(0, diffDays(baseC.finish, newFin));
               }
             }
@@ -309,11 +324,20 @@ export function evaluateProjectSchedule(
   }
 
   // 5. Compute project finish & CPM Backward Pass (Total Float & Critical Path)
-  const allPlannedFinishes = Array.from(sysBaselines.values()).map((b) => b.finish).sort();
-  const allForecastFinishes = Array.from(sysForecasts.values()).map((f) => f.finish).sort();
-  const projectPlannedFinish = allPlannedFinishes[allPlannedFinishes.length - 1] ?? addDays(todayIso, 14);
+  const allPlannedFinishes = Array.from(sysBaselines.values())
+    .filter((b) => !b.isUnscheduled && b.finish)
+    .map((b) => b.finish)
+    .sort();
+  const allForecastFinishes = Array.from(sysForecasts.values())
+    .filter((f) => Boolean(f.finish))
+    .map((f) => f.finish)
+    .sort();
+  const projectPlannedFinish = allPlannedFinishes[allPlannedFinishes.length - 1] ?? '';
   const projectForecastFinish = allForecastFinishes[allForecastFinishes.length - 1] ?? projectPlannedFinish;
-  const projectSlippageDays = Math.max(0, diffDays(projectPlannedFinish, projectForecastFinish));
+  const projectSlippageDays =
+    projectPlannedFinish && projectForecastFinish
+      ? Math.max(0, diffDays(projectPlannedFinish, projectForecastFinish))
+      : 0;
 
   const sysLateFinish = new Map<string, string>();
   for (const sys of project.systems) {
@@ -347,22 +371,36 @@ export function evaluateProjectSchedule(
   let criticalPathCount = 0;
   let overdueCount = 0;
   let lookaheadCount = 0;
+  let unscheduledCount = 0;
   let plannedPctSum = 0;
+  let scheduledSysCount = 0;
 
   for (const sys of project.systems) {
     const base = sysBaselines.get(sys.id)!;
     const fc = sysForecasts.get(sys.id)!;
     const ev = depEval.systems[sys.id];
-    const slippageDays = Math.max(0, diffDays(base.finish, fc.finish));
+    const sysUnscheduled = base.isUnscheduled;
+    const slippageDays = !sysUnscheduled && base.finish && fc.finish
+      ? Math.max(0, diffDays(base.finish, fc.finish))
+      : 0;
     const lateFinish = sysLateFinish.get(sys.id) ?? projectForecastFinish;
-    const totalFloatDays = Math.max(0, diffDays(fc.finish, lateFinish));
+    const totalFloatDays =
+      !sysUnscheduled && fc.finish && lateFinish
+        ? Math.max(0, diffDays(fc.finish, lateFinish))
+        : 0;
     const isCriticalPath =
-      totalFloatDays <= 0 ||
-      (sysSuccessors.get(sys.id)?.length ?? 0) > 0 && slippageDays > 0 ||
-      diffDays(fc.finish, projectForecastFinish) <= 1;
+      !sysUnscheduled &&
+      (totalFloatDays <= 0 ||
+        ((sysSuccessors.get(sys.id)?.length ?? 0) > 0 && slippageDays > 0) ||
+        (Boolean(projectForecastFinish) && diffDays(fc.finish, projectForecastFinish) <= 1));
 
-    const plannedPercent = calcElapsedPlannedPercent(base.start, base.finish, todayIso);
-    plannedPctSum += plannedPercent;
+    const plannedPercent = sysUnscheduled
+      ? 0
+      : calcElapsedPlannedPercent(base.start, base.finish, todayIso);
+    if (!sysUnscheduled) {
+      plannedPctSum += plannedPercent;
+      scheduledSysCount += 1;
+    }
 
     const sysWirs = Array.from(
       new Set(
@@ -370,8 +408,9 @@ export function evaluateProjectSchedule(
       )
     );
 
-    const isOverdue = !ev.isComplete && diffDays(todayIso, base.finish) < 0;
+    const isOverdue = !sysUnscheduled && !ev.isComplete && diffDays(todayIso, base.finish) < 0;
     const inLookahead14d =
+      !sysUnscheduled &&
       !ev.isComplete &&
       diffDays(todayIso, fc.finish) >= -3 &&
       diffDays(fc.start, lookaheadEnd) >= 0;
@@ -391,7 +430,9 @@ export function evaluateProjectSchedule(
       plannedFinish: base.finish,
       forecastStart: fc.start,
       forecastFinish: fc.finish,
-      durationDays: Math.max(1, diffDays(base.start, base.finish)),
+      isUnscheduled: sysUnscheduled,
+      dateSource: base.dateSource,
+      durationDays: sysUnscheduled ? 0 : Math.max(1, diffDays(base.start, base.finish)),
       slippageDays,
       totalFloatDays,
       isCriticalPath,
@@ -413,20 +454,23 @@ export function evaluateProjectSchedule(
       const cFc = compForecasts.get(comp.id)!;
       const cEval = depEval.components[comp.id];
       const cWirs = Array.from(new Set(comp.tests.map((t) => t.wirNumber).filter(Boolean)));
-      const cOverdue = !cEval.isComplete && diffDays(todayIso, cBase.finish) < 0;
+      const cUnscheduled = cBase.isUnscheduled;
+
+      if (cUnscheduled) unscheduledCount += 1;
+
+      const cOverdue =
+        !cUnscheduled && !cEval.isComplete && diffDays(todayIso, cBase.finish) < 0;
       const cCritical =
-        (isCriticalPath && !cEval.isComplete && (cFc.slippage > 0 || diffDays(cFc.finish, fc.finish) <= 1)) ||
-        cOverdue;
+        !cUnscheduled &&
+        ((isCriticalPath &&
+          !cEval.isComplete &&
+          (cFc.slippage > 0 || (Boolean(fc.finish) && diffDays(cFc.finish, fc.finish) <= 1))) ||
+          cOverdue);
       const cLookahead =
+        !cUnscheduled &&
         !cEval.isComplete &&
-        ((diffDays(todayIso, cFc.finish) >= -2 && diffDays(cFc.finish, lookaheadEnd) >= 0) ||
-          comp.tests.some(
-            (t) =>
-              t.status === 'invited' &&
-              Boolean(parseIsoDate(t.testDate)) &&
-              diffDays(todayIso, t.testDate) >= 0 &&
-              diffDays(t.testDate, lookaheadEnd) >= 0
-          ));
+        diffDays(todayIso, cFc.finish) >= -2 &&
+        diffDays(cFc.finish, lookaheadEnd) >= 0;
 
       if (cCritical) criticalPathCount += 1;
       if (cOverdue) overdueCount += 1;
@@ -445,15 +489,19 @@ export function evaluateProjectSchedule(
         plannedFinish: cBase.finish,
         forecastStart: cFc.start,
         forecastFinish: cFc.finish,
-        durationDays: Math.max(1, diffDays(cBase.start, cBase.finish)),
+        isUnscheduled: cUnscheduled,
+        dateSource: cBase.dateSource,
+        durationDays: cUnscheduled ? 0 : Math.max(1, diffDays(cBase.start, cBase.finish)),
         slippageDays: cFc.slippage,
-        totalFloatDays: cCritical ? 0 : Math.max(1, diffDays(cFc.finish, fc.finish)),
+        totalFloatDays: cCritical ? 0 : Math.max(1, diffDays(cFc.finish, fc.finish || cFc.finish)),
         isCriticalPath: cCritical,
         isBlocked: cEval.isBlocked,
         blockerSummary: cEval.blockers[0]?.reason,
         isOverdue: cOverdue,
         inLookahead14d: cLookahead,
-        plannedPercent: calcElapsedPlannedPercent(cBase.start, cBase.finish, todayIso),
+        plannedPercent: cUnscheduled
+          ? 0
+          : calcElapsedPlannedPercent(cBase.start, cBase.finish, todayIso),
         actualPercent: cEval.testPercent,
         activeWirs: cWirs,
         dependencySystemCodes: [],
@@ -464,11 +512,13 @@ export function evaluateProjectSchedule(
     }
   }
 
-  // Timeline global bounds (with comfortable 2-day breathing margin on both edges)
-  const allStarts = rows.map((r) => r.plannedStart).concat([todayIso]).sort();
-  const allEnds = rows
+  // Timeline global bounds (from scheduled rows only, with comfortable margin)
+  const scheduledRows = rows.filter((r) => !r.isUnscheduled && r.plannedStart);
+  const allStarts = scheduledRows.map((r) => r.plannedStart).concat([todayIso]).sort();
+  const allEnds = scheduledRows
     .flatMap((r) => [r.plannedFinish, r.forecastFinish])
-    .concat([todayIso])
+    .filter(Boolean)
+    .concat([addDays(todayIso, 14)])
     .sort();
 
   const timelineStart = addDays(allStarts[0] ?? todayIso, -2);
@@ -476,7 +526,7 @@ export function evaluateProjectSchedule(
   const totalTimelineDays = Math.max(7, diffDays(timelineStart, timelineFinish));
 
   const plannedOverallPercent =
-    project.systems.length > 0 ? Math.round(plannedPctSum / project.systems.length) : 0;
+    scheduledSysCount > 0 ? Math.round(plannedPctSum / scheduledSysCount) : 0;
   const actualOverallPercent = depEval.totals.overallPercent;
 
   return {
@@ -493,6 +543,7 @@ export function evaluateProjectSchedule(
     criticalPathCount,
     overdueCount,
     lookaheadCount,
+    unscheduledCount,
     systemBars,
     componentBars,
     rows,

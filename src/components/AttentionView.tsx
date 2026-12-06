@@ -2,12 +2,12 @@ import React, { useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
+  Check,
   CheckCircle2,
   Lock,
-  Send,
+  Play,
 } from 'lucide-react';
 import { ProjectEvaluation } from '../engine/dependencies';
-import { STATUS_LABEL_MAP } from '../defaults';
 import { TestStatus } from '../types';
 
 export type AttentionTab = 'failed' | 'ready' | 'blocked';
@@ -15,13 +15,7 @@ export type AttentionTab = 'failed' | 'ready' | 'blocked';
 interface AttentionViewProps {
   evaluation: ProjectEvaluation;
   initialTab?: AttentionTab;
-  onJumpToComponent: (systemId: string, componentId?: string) => void;
-  onQuickInviteTest: (
-    systemId: string,
-    componentId: string,
-    testId: string,
-    currentNote: string
-  ) => void;
+  onJumpToComponent: (systemId: string, componentId?: string, testId?: string) => void;
   onQuickUpdateStatus: (
     systemId: string,
     componentId: string,
@@ -30,77 +24,82 @@ interface AttentionViewProps {
   ) => void;
 }
 
+const PAGE_LIMIT = 100;
+
 export function AttentionView({
   evaluation,
   initialTab = 'failed',
   onJumpToComponent,
-  onQuickInviteTest,
   onQuickUpdateStatus,
 }: AttentionViewProps) {
   const [tab, setTab] = useState<AttentionTab>(initialTab);
+  const [limit, setLimit] = useState(PAGE_LIMIT);
+
+  const switchTab = (next: AttentionTab) => {
+    setTab(next);
+    setLimit(PAGE_LIMIT);
+  };
 
   return (
     <div className="space-y-6">
-      {/* Header */}
       <section>
         <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#1D1D1F]">
-          تحتاج انتباه
+          المتابعة والأولويات
         </h1>
         <p className="text-sm text-[#6E6E73] mt-1">
-          لوحة الأولويات اليومية لمهندس QA/QC: عالج المرفوض، ادعُ الجاهز، وفك العوائق.
+          قائمة عملك اليومية: عالج الملاحظات الراسبة، نفّذ العناصر الجاهزة، وتابع العوائق.
         </p>
       </section>
 
-      {/* Segmented Filter Bar */}
       <div className="flex items-center gap-1.5 p-1 bg-black/[0.04] rounded-2xl overflow-x-auto">
         <button
           type="button"
-          onClick={() => setTab('failed')}
+          onClick={() => switchTab('failed')}
           className={`flex-1 min-h-[44px] px-4 rounded-xl text-xs sm:text-sm font-semibold transition-all whitespace-nowrap ${
             tab === 'failed'
               ? 'bg-white text-[#C81E1E] shadow-xs'
               : 'text-[#6E6E73] hover:text-[#1D1D1F]'
           }`}
         >
-          راسب / إعادة / C-D ({evaluation.failedOrRetest.length})
+          راسب / إعادة ({evaluation.failedOrRetest.length})
         </button>
         <button
           type="button"
-          onClick={() => setTab('ready')}
+          onClick={() => switchTab('ready')}
           className={`flex-1 min-h-[44px] px-4 rounded-xl text-xs sm:text-sm font-semibold transition-all whitespace-nowrap ${
             tab === 'ready'
               ? 'bg-white text-[#0055D4] shadow-xs'
               : 'text-[#6E6E73] hover:text-[#1D1D1F]'
           }`}
         >
-          جاهز للدعوة ({evaluation.readyToInvite.length})
+          جاهز للتنفيذ ({evaluation.readyToInvite.length})
         </button>
         <button
           type="button"
-          onClick={() => setTab('blocked')}
+          onClick={() => switchTab('blocked')}
           className={`flex-1 min-h-[44px] px-4 rounded-xl text-xs sm:text-sm font-semibold transition-all whitespace-nowrap ${
             tab === 'blocked'
               ? 'bg-white text-[#B45309] shadow-xs'
               : 'text-[#6E6E73] hover:text-[#1D1D1F]'
           }`}
         >
-          محجوب 🔒 ({evaluation.blockedItems.length})
+          محجوب ({evaluation.blockedItems.length})
         </button>
       </div>
 
-      {/* TAB 1: Failed / Retest / Code C-D */}
+      {/* TAB 1: Failed / Retest */}
       {tab === 'failed' && (
         <div className="space-y-3">
           {evaluation.failedOrRetest.length === 0 ? (
             <div className="bg-white rounded-2xl border border-black/[0.07] p-8 text-center space-y-2">
               <CheckCircle2 className="w-7 h-7 text-[#15803D] mx-auto" />
-              <div className="text-sm font-bold text-[#1D1D1F]">لا توجد اختبارات راسبة أو مرفوضة</div>
+              <div className="text-sm font-bold text-[#1D1D1F]">لا توجد ملاحظات راسبة</div>
               <p className="text-xs text-[#6E6E73]">
-                جميع الاختبارات الجارية خالية من Code C أو D. انتقل إلى تبويب «جاهز للدعوة» للمتابعة.
+                جميع الاختبارات الجارية سليمة. انتقل إلى «جاهز للتنفيذ» للمتابعة.
               </p>
             </div>
           ) : (
-            evaluation.failedOrRetest.map((item) => (
+            evaluation.failedOrRetest.slice(0, limit).map((item) => (
               <div
                 key={item.test.id}
                 className="bg-white rounded-2xl border border-black/[0.08] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
@@ -115,57 +114,64 @@ export function AttentionView({
                       <AlertTriangle className="w-3.5 h-3.5" />
                       {item.reasons.join(' · ')}
                     </span>
-                    {item.test.wirNumber && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono">{item.test.wirNumber}</span>
-                      </>
-                    )}
                   </div>
                   <div className="text-sm sm:text-base font-bold text-[#1D1D1F]">
-                    {item.test.name} — <span className="font-normal text-[#6E6E73]">{item.componentName}</span>
+                    {item.test.name} —{' '}
+                    <span className="font-normal text-[#6E6E73]">{item.componentName}</span>
                   </div>
                   {item.test.note && (
-                    <p className="text-xs text-[#6E6E73] leading-relaxed">{item.test.note}</p>
+                    <p className="text-xs text-[#6E6E73] leading-relaxed line-clamp-2">
+                      {item.test.note}
+                    </p>
                   )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  {item.test.status === 'failed' && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onQuickUpdateStatus(item.systemId, item.componentId, item.test.id, 'retest')
-                      }
-                      className="min-h-[44px] px-4 rounded-xl bg-[#B45309]/[0.09] text-[#92400E] text-xs font-semibold hover:bg-[#B45309]/[0.15]"
-                    >
-                      تحويل لإعادة فحص
-                    </button>
-                  )}
                   <button
                     type="button"
-                    onClick={() => onJumpToComponent(item.systemId, item.componentId)}
-                    className="inline-flex items-center gap-1.5 min-h-[44px] px-4 rounded-xl bg-[#F5F5F7] text-[#1D1D1F] text-xs font-semibold hover:bg-black/[0.08]"
+                    onClick={() =>
+                      onQuickUpdateStatus(item.systemId, item.componentId, item.test.id, 'passed')
+                    }
+                    className="inline-flex items-center gap-1 min-h-[40px] px-3.5 rounded-xl bg-[#15803D]/[0.1] text-[#15803D] text-xs font-semibold hover:bg-[#15803D]/[0.16]"
                   >
-                    <span>فتح في الشجرة</span>
+                    <Check className="w-3.5 h-3.5" />
+                    <span>تحديد كـ ناجح</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onJumpToComponent(item.systemId, item.componentId, item.test.id)
+                    }
+                    className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl bg-[#F5F5F7] text-[#1D1D1F] text-xs font-semibold hover:bg-black/[0.08]"
+                  >
+                    <span>فتح</span>
                     <ArrowLeft className="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>
             ))
           )}
+          {evaluation.failedOrRetest.length > limit && (
+            <button
+              type="button"
+              onClick={() => setLimit((p) => p + PAGE_LIMIT)}
+              className="w-full min-h-[42px] rounded-xl bg-white border border-black/[0.08] text-xs font-semibold"
+            >
+              عرض المزيد ({evaluation.failedOrRetest.length - limit})
+            </button>
+          )}
         </div>
       )}
 
-      {/* TAB 2: Ready to Invite */}
+      {/* TAB 2: Ready to Execute */}
       {tab === 'ready' && (
         <div className="space-y-3">
           {evaluation.readyToInvite.length === 0 ? (
             <div className="bg-white rounded-2xl border border-black/[0.07] p-8 text-center text-sm text-[#6E6E73]">
-              لا توجد اختبارات جاهزة للدعوة حالياً — إما أن جميعها مكتملة أو بانتظار فك ارتباط.
+              لا توجد اختبارات جاهزة حالياً.
             </div>
           ) : (
-            evaluation.readyToInvite.map((item) => (
+            evaluation.readyToInvite.slice(0, limit).map((item) => (
               <div
                 key={item.test.id}
                 className="bg-white rounded-2xl border border-black/[0.08] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
@@ -176,14 +182,11 @@ export function AttentionView({
                       {item.systemCode} / {item.componentCode}
                     </span>
                     <span aria-hidden="true">·</span>
-                    <span className="text-[#0055D4] font-semibold">
-                      {STATUS_LABEL_MAP[item.test.status]}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span>كل المتطلبات السابقة مكتملة ✓</span>
+                    <span className="text-[#0055D4] font-semibold">جاهز للتنفيذ</span>
                   </div>
                   <div className="text-sm sm:text-base font-bold text-[#1D1D1F]">
-                    {item.test.name} — <span className="font-normal text-[#6E6E73]">{item.componentName}</span>
+                    {item.test.name} —{' '}
+                    <span className="font-normal text-[#6E6E73]">{item.componentName}</span>
                   </div>
                 </div>
 
@@ -191,89 +194,85 @@ export function AttentionView({
                   <button
                     type="button"
                     onClick={() =>
-                      onQuickInviteTest(
+                      onQuickUpdateStatus(
                         item.systemId,
                         item.componentId,
                         item.test.id,
-                        item.test.note
+                        'in_progress'
                       )
                     }
-                    className="inline-flex items-center gap-1.5 min-h-[44px] px-4 rounded-xl bg-[#0055D4] text-white text-xs font-semibold hover:bg-[#0044AD]"
+                    className="inline-flex items-center gap-1 min-h-[40px] px-3.5 rounded-xl bg-[#0F766E]/[0.1] text-[#0F766E] text-xs font-semibold hover:bg-[#0F766E]/[0.18]"
                   >
-                    <Send className="w-3.5 h-3.5" />
-                    <span>تحديث إلى تمت الدعوة</span>
+                    <Play className="w-3.5 h-3.5" />
+                    <span>قيد التنفيذ</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => onJumpToComponent(item.systemId, item.componentId)}
-                    className="min-h-[44px] px-3.5 rounded-xl bg-[#F5F5F7] text-xs font-semibold text-[#1D1D1F] hover:bg-black/[0.08]"
+                    onClick={() =>
+                      onQuickUpdateStatus(item.systemId, item.componentId, item.test.id, 'passed')
+                    }
+                    className="inline-flex items-center gap-1 min-h-[40px] px-3.5 rounded-xl bg-[#15803D] text-white text-xs font-semibold hover:opacity-90"
                   >
-                    عرض
+                    <Check className="w-3.5 h-3.5" />
+                    <span>مكتمل</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onJumpToComponent(item.systemId, item.componentId, item.test.id)
+                    }
+                    className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl bg-[#F5F5F7] text-[#1D1D1F] text-xs font-semibold"
+                  >
+                    <span>فتح</span>
+                    <ArrowLeft className="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>
             ))
           )}
+          {evaluation.readyToInvite.length > limit && (
+            <button
+              type="button"
+              onClick={() => setLimit((p) => p + PAGE_LIMIT)}
+              className="w-full min-h-[42px] rounded-xl bg-white border border-black/[0.08] text-xs font-semibold"
+            >
+              عرض المزيد ({evaluation.readyToInvite.length - limit})
+            </button>
+          )}
         </div>
       )}
 
-      {/* TAB 3: Blocked Items & Who Blocks Them */}
+      {/* TAB 3: Blocked */}
       {tab === 'blocked' && (
         <div className="space-y-3">
           {evaluation.blockedItems.length === 0 ? (
-            <div className="bg-white rounded-2xl border border-black/[0.07] p-8 text-center space-y-2">
-              <CheckCircle2 className="w-7 h-7 text-[#15803D] mx-auto" />
-              <div className="text-sm font-bold text-[#1D1D1F]">لا توجد عناصر محجوبة حالياً</div>
+            <div className="bg-white rounded-2xl border border-black/[0.07] p-8 text-center text-sm text-[#6E6E73]">
+              لا توجد عناصر محجوبة حالياً.
             </div>
           ) : (
-            evaluation.blockedItems.map((item, idx) => (
+            evaluation.blockedItems.slice(0, limit).map((b, idx) => (
               <div
-                key={`${item.scope}_${item.systemId}_${item.componentId ?? ''}_${idx}`}
-                className="bg-white rounded-2xl border border-black/[0.08] p-4 sm:p-5 space-y-3"
+                key={`${b.systemId}_${b.componentId ?? ''}_${b.testId ?? ''}_${idx}`}
+                className="bg-white rounded-2xl border border-black/[0.08] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
               >
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[#B45309]">
-                      <Lock className="w-3.5 h-3.5" />
-                      <span>
-                        {item.scope === 'system'
-                          ? 'نظام محجوب'
-                          : item.scope === 'component'
-                            ? 'عنصر محجوب'
-                            : 'اختبار محجوب'}
-                      </span>
-                    </div>
-                    <div className="text-sm sm:text-base font-bold text-[#1D1D1F]">{item.label}</div>
+                <div className="space-y-1 min-w-0">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#B45309]">
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>{b.systemCode}</span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => onJumpToComponent(item.systemId, item.componentId)}
-                    className="min-h-[44px] px-4 rounded-xl bg-[#F5F5F7] text-xs font-semibold text-[#1D1D1F] hover:bg-black/[0.08] self-start sm:self-center"
-                  >
-                    فتح العنصر المحجوب
-                  </button>
+                  <div className="text-sm font-bold text-[#1D1D1F]">{b.label}</div>
+                  {b.blockers[0] && (
+                    <div className="text-xs text-[#6E6E73]">{b.blockers[0].reason}</div>
+                  )}
                 </div>
-
-                <div className="divide-y divide-black/[0.05] rounded-xl bg-[#F5F5F7] px-3.5">
-                  {item.blockers.map((b, bi) => (
-                    <div
-                      key={bi}
-                      className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
-                    >
-                      <div>
-                        <span className="font-semibold text-[#1D1D1F]">يحجبه: {b.sourceLabel}</span>
-                        <div className="text-[#6E6E73] mt-0.5">{b.reason}</div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onJumpToComponent(b.sourceSystemId, b.sourceComponentId)}
-                        className="min-h-[40px] px-3.5 rounded-xl bg-white border border-black/[0.08] font-semibold text-[#0055D4] hover:bg-[#0055D4]/[0.05] whitespace-nowrap self-start sm:self-center"
-                      >
-                        الذهاب للحاجب ←
-                      </button>
-                    </div>
-                  ))}
-                </div>
+                <button
+                  type="button"
+                  onClick={() => onJumpToComponent(b.systemId, b.componentId, b.testId)}
+                  className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl bg-[#F5F5F7] text-[#1D1D1F] text-xs font-semibold shrink-0"
+                >
+                  <span>فتح</span>
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                </button>
               </div>
             ))
           )}

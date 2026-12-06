@@ -6,9 +6,8 @@ import {
   Calendar,
   Check,
   CheckCircle2,
-  ClipboardCheck,
-  Clock,
   Copy,
+  Download,
   FileSpreadsheet,
   Lock,
   Search,
@@ -17,21 +16,19 @@ import {
 } from 'lucide-react';
 import { Project } from '../types';
 import { ProjectEvaluation } from '../engine/dependencies';
-import { diffDays, ProjectScheduleEvaluation, WirRegisterSummary } from '../engine/schedule';
-import { buildDailyWhatsAppReport } from '../engine/wirPaste';
+import { ProjectScheduleEvaluation } from '../engine/schedule';
 import { ProgressRing } from './Icons';
 
 interface ControlRoomViewProps {
   project: Project;
   evaluation: ProjectEvaluation;
   schedule: ProjectScheduleEvaluation;
-  wirRegister: WirRegisterSummary;
   onOpenSystem: (systemId: string) => void;
   onJumpToComponent: (systemId: string, componentId?: string) => void;
   onGoToSchedule: () => void;
-  onGoToWir: (openBatchModal?: boolean) => void;
   onGoToAttention: (tab?: 'failed' | 'ready' | 'blocked') => void;
   onGoToImport: () => void;
+  onGoToExport: () => void;
   onOpenGlobalSearch: () => void;
 }
 
@@ -39,26 +36,30 @@ export function ControlRoomView({
   project,
   evaluation,
   schedule,
-  wirRegister,
   onOpenSystem,
   onJumpToComponent,
   onGoToSchedule,
-  onGoToWir,
   onGoToAttention,
   onGoToImport,
+  onGoToExport,
   onOpenGlobalSearch,
 }: ControlRoomViewProps) {
   const [copiedBrief, setCopiedBrief] = useState(false);
   const variance = schedule.scheduleVariancePercent;
 
   const handleCopyDailyBrief = async () => {
-    const text = buildDailyWhatsAppReport(project, evaluation, schedule, wirRegister);
+    const lines = [
+      `📊 ملخص المشروع: ${project.name} (${project.code}) — ${schedule.todayIso}`,
+      `• الإنجاز الفعلي: ${evaluation.totals.overallPercent}% (${evaluation.totals.passedRequiredTests} من ${evaluation.totals.totalRequiredTests} اختبار)`,
+      `• متأخر عن الموعد: ${schedule.overdueCount} | راسب/معلق: ${evaluation.totals.attentionCount} | جاهز للتنفيذ: ${evaluation.totals.readyToInviteCount}`,
+      project.pendingChangesCount > 0
+        ? `• تعديلات بانتظار التصدير للإكسل: ${project.pendingChangesCount}`
+        : `• ملف الإكسل محدّث بالكامل`,
+    ];
+    const text = lines.join('\n');
     try {
       await navigator.clipboard.writeText(text);
-      setCopiedBrief(true);
-      window.setTimeout(() => setCopiedBrief(false), 2400);
     } catch {
-      // Fallback textarea copy if clipboard API is restricted
       const ta = document.createElement('textarea');
       ta.value = text;
       ta.style.position = 'fixed';
@@ -67,12 +68,12 @@ export function ControlRoomView({
       ta.select();
       document.execCommand('copy');
       ta.remove();
-      setCopiedBrief(true);
-      window.setTimeout(() => setCopiedBrief(false), 2400);
     }
+    setCopiedBrief(true);
+    window.setTimeout(() => setCopiedBrief(false), 2400);
   };
 
-  // Smart Overdue & Stale WIR Alerts
+  // Smart Overdue & Failed Alerts (honest dates only)
   const smartAlerts = (() => {
     const list: {
       id: string;
@@ -90,93 +91,70 @@ export function ControlRoomView({
           Number(b.isCriticalPath) - Number(a.isCriticalPath) || b.slippageDays - a.slippageDays
       );
 
-    for (const row of overdueCritical.slice(0, 2)) {
+    for (const row of overdueCritical.slice(0, 3)) {
       list.push({
         id: `overdue_${row.id}`,
         severity: 'critical',
-        title: `تأخر عن الخط الأساسي: ${row.code} (${row.name})`,
-        detail: `${row.isCriticalPath ? 'على المسار الحرج · ' : ''}النهاية المخططة ${row.plannedFinish} — انزلاق +${Math.max(1, row.slippageDays)} يوم`,
+        title: `تأخر عن الموعد: ${row.code} (${row.name})`,
+        detail: `${row.isCriticalPath ? 'على المسار الحرج · ' : ''}النهاية المخططة ${row.plannedFinish} — تأخر +${Math.max(1, row.slippageDays)} يوم`,
         ctaLabel: 'افتح العنصر',
         onClick: () => onJumpToComponent(row.systemId, row.componentId),
       });
     }
 
-    for (const pkg of wirRegister.packages) {
-      if (pkg.state === 'pending_reply' && pkg.testDate) {
-        const overdueDays = diffDays(pkg.testDate, schedule.todayIso);
-        if (overdueDays > 0) {
-          list.push({
-            id: `stale_wir_${pkg.wirNumber}`,
-            severity: 'warning',
-            title: `رد استشاري متأخر على ${pkg.wirNumber}`,
-            detail: `مضى ${overdueDays} ${overdueDays === 1 ? 'يوم' : 'أيام'} منذ موعد الفحص (${pkg.testDate}) لـ ${pkg.items.length} اختبار`,
-            ctaLabel: 'متابعة WIR',
-            onClick: () => onGoToWir(false),
-          });
-        }
-      }
+    for (const item of evaluation.failedOrRetest.slice(0, 3)) {
+      list.push({
+        id: `fail_${item.test.id}`,
+        severity: 'warning',
+        title: `ملاحظة تحتاج معالجة: ${item.componentCode} — ${item.test.name}`,
+        detail: item.test.note || item.reasons.join(' · '),
+        ctaLabel: 'معالجة',
+        onClick: () => onJumpToComponent(item.systemId, item.componentId),
+      });
     }
 
-    for (const pkg of wirRegister.packages) {
-      if (pkg.state === 'rejected') {
-        list.push({
-          id: `rej_wir_${pkg.wirNumber}`,
-          severity: 'critical',
-          title: `ملاحظة استشاري (${pkg.overallReviewCode ? `Code ${pkg.overallReviewCode}` : 'مرفوض'}) في ${pkg.wirNumber}`,
-          detail: `تتطلب معالجة وإعادة فحص على ${pkg.items.map((i) => i.componentCode).join('، ')}`,
-          ctaLabel: 'معالجة الآن',
-          onClick: () => onJumpToComponent(pkg.primarySystemId, pkg.primaryComponentId),
-        });
-      }
-    }
-
-    return list.slice(0, 4);
+    return list.slice(0, 5);
   })();
 
   const upcomingItems = schedule.rows
-    .filter((r) => r.kind === 'component' && (r.isOverdue || r.inLookahead14d))
+    .filter((r) => r.kind === 'component' && !r.isUnscheduled && (r.isOverdue || r.inLookahead14d))
     .sort((a, b) => a.plannedFinish.localeCompare(b.plannedFinish))
     .slice(0, 6);
 
-  const featuredWirs = wirRegister.packages.slice(0, 6);
-
-  // Focal "What to do right now" Executive Command Brief
   const commandBrief = (() => {
     if (project.systems.length === 0) {
       return {
         kicker: `${project.code} · جاهز للبدء`,
         title: 'اربط ملف الإكسل ليتولى النظام المتابعة عنك',
         subtitle:
-          'بمجرد استيراد الجدول أو شيت WIR_Log، نبني المسار الحرج وسجل الاعتمادات وخطة الأسبوعين تلقائياً.',
-        primaryLabel: 'ربط أو استيراد الإكسل',
+          'بمجرد استيراد جدول العناصر، يمكنك البحث الفوري، تحديث الإنجاز جماعياً، وتصدير ملف محدث للإدارة بضغطة زر.',
+        primaryLabel: 'استيراد ملف الإكسل',
         primaryAction: onGoToImport,
       };
     }
-    if (schedule.overdueCount > 0 || wirRegister.totals.rejected > 0) {
+    if (project.pendingChangesCount > 0) {
       return {
         kicker: `${project.code} · تحديث ${schedule.todayIso}`,
-        title: `${schedule.overdueCount} نشاط متأخر و ${wirRegister.totals.rejected} WIR بانتظار المعالجة`,
-        subtitle: `النهاية المتوقعة ${schedule.projectForecastFinish} ${
-          schedule.projectSlippageDays > 0
-            ? `(انزلاق +${schedule.projectSlippageDays} أيام عن المخطط ${schedule.projectPlannedFinish})`
-            : `(مطابقة للخط الأساسي)`
-        } · ${wirRegister.totals.readyWithoutWir} اختبارات جاهزة لإصدار WIR اليوم.`,
-        primaryLabel: 'إصدار WIR للجاهز',
-        primaryAction: () => onGoToWir(true),
+        title: `الإنجاز ${evaluation.totals.overallPercent}% — لديك ${project.pendingChangesCount} تعديل جاهز للتصدير`,
+        subtitle: `تم إنجاز ${evaluation.totals.passedRequiredTests} من أصل ${evaluation.totals.totalRequiredTests} اختبار. صدّر ملف الإكسل المحدث ليكون جاهزاً للإرسال للإدارة.`,
+        primaryLabel: 'تصدير إكسل للإدارة',
+        primaryAction: onGoToExport,
       };
     }
     return {
       kicker: `${project.code} · تحديث ${schedule.todayIso}`,
-      title: `المشروع يسير بثبات — الإنجاز الفعلي ${schedule.actualOverallPercent}%`,
-      subtitle: `تاريخ الانتهاء المتوقع ${schedule.projectForecastFinish} مع ${wirRegister.totals.readyWithoutWir} اختبارات جاهزة للدعوة و ${wirRegister.totals.pendingReply} بانتظار رد الاستشاري.`,
-      primaryLabel: 'فتح الجدول الزمني',
-      primaryAction: onGoToSchedule,
+      title: `الإنجاز الفعلي ${evaluation.totals.overallPercent}% — ملف الإكسل محدّث`,
+      subtitle: `${evaluation.totals.readyToInviteCount} عنصر جاهز للتنفيذ${
+        schedule.overdueCount > 0 ? ` · ${schedule.overdueCount} متأخر عن الموعد` : ''
+      }.`,
+      primaryLabel: 'فتح الأنظمة والتحديث',
+      primaryAction: () => onGoToAttention('ready'),
     };
   })();
 
   return (
     <div className="space-y-8">
-      {/* Apple-Style Calm Editorial Hero Directly on Canvas */}
+      {/* Hero */}
       <section className="pt-1 flex flex-col lg:flex-row lg:items-end justify-between gap-6">
         <div className="space-y-2.5 min-w-0 max-w-2xl">
           <div className="text-xs font-medium text-[#6E6E73] tabular-nums">
@@ -210,7 +188,7 @@ export function ControlRoomView({
                 {copiedBrief ? (
                   <>
                     <Check className="w-4 h-4 text-[#15803D]" />
-                    <span className="text-[#15803D]">تم نسخ ملخص اليوم</span>
+                    <span className="text-[#15803D]">تم نسخ الملخص</span>
                   </>
                 ) : (
                   <>
@@ -226,7 +204,7 @@ export function ControlRoomView({
                 className="inline-flex items-center justify-center gap-2 min-h-[46px] px-4 rounded-full bg-black/[0.045] text-[#1D1D1F] text-sm font-medium hover:bg-black/[0.08] active:scale-[0.98] transition-all whitespace-nowrap"
               >
                 <Search className="w-4 h-4 text-[#0066CC]" />
-                <span>بحث فوري</span>
+                <span>بحث عن معلومة</span>
                 <kbd className="hidden sm:inline font-mono text-[11px] text-[#86868B] mr-0.5">
                   ⌘K
                 </kbd>
@@ -236,23 +214,23 @@ export function ControlRoomView({
         </div>
       </section>
 
-      {/* 4-Column Apple Health-Style Bento Telemetry Strip */}
+      {/* 4-Column KPI Strip */}
       {project.systems.length > 0 && (
         <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-          {/* KPI 1: Actual vs Planned Progress */}
+          {/* KPI 1: Actual Progress */}
           <button
             type="button"
             onClick={onGoToSchedule}
             className="ada-surface-interactive p-5 sm:p-6 text-right flex items-center justify-between gap-4"
           >
             <div className="min-w-0 space-y-1.5">
-              <div className="text-xs font-medium text-[#6E6E73]">الفعلي مقابل المخطط</div>
+              <div className="text-xs font-medium text-[#6E6E73]">الإنجاز الفعلي</div>
               <div className="flex items-baseline gap-2">
                 <span className="text-[30px] font-semibold tracking-[-0.03em] text-[#1D1D1F] tabular-nums leading-none">
-                  {schedule.actualOverallPercent}%
+                  {evaluation.totals.overallPercent}%
                 </span>
                 <span className="text-xs text-[#86868B] tabular-nums">
-                  من {schedule.plannedOverallPercent}%
+                  {evaluation.totals.passedRequiredTests} من {evaluation.totals.totalRequiredTests}
                 </span>
               </div>
               <div
@@ -266,457 +244,231 @@ export function ControlRoomView({
                   <TrendingDown className="w-3.5 h-3.5" />
                 )}
                 <span>
-                  {variance >= 0 ? `متقدم +${variance}%` : `فارق ${variance}% عن الجدول`}
+                  {schedule.projectPlannedFinish
+                    ? variance >= 0
+                      ? `متقدم +${variance}%`
+                      : `فارق ${variance}% عن الجدول`
+                    : 'بدون خط أساس زمني بعد'}
                 </span>
               </div>
             </div>
-            <ProgressRing percent={schedule.actualOverallPercent} size={56} strokeWidth={4.5} />
+            <ProgressRing percent={evaluation.totals.overallPercent} size={56} strokeWidth={4.5} />
           </button>
 
-          {/* KPI 2: Forecast Finish & Slippage */}
+          {/* KPI 2: Excel Export Readiness */}
+          <button
+            type="button"
+            onClick={onGoToExport}
+            className="ada-surface-interactive p-5 sm:p-6 text-right flex flex-col justify-between gap-2"
+          >
+            <div className="flex items-center justify-between text-xs font-medium text-[#6E6E73]">
+              <span>جاهزية ملف الإكسل للإدارة</span>
+              <FileSpreadsheet className="w-4 h-4 text-[#15803D]" />
+            </div>
+            <div className="flex items-baseline gap-2">
+              <span className="text-[28px] font-semibold tracking-[-0.03em] text-[#1D1D1F] tabular-nums leading-none">
+                {project.pendingChangesCount}
+              </span>
+              <span className="text-xs text-[#86868B]">تعديل غير مصدّر</span>
+            </div>
+            <div className="text-xs font-medium text-[#0066CC] inline-flex items-center gap-1">
+              <Download className="w-3.5 h-3.5" />
+              <span>{project.fileSync?.fileName || 'تصدير نسخة محدثة الآن'}</span>
+            </div>
+          </button>
+
+          {/* KPI 3: Schedule & Overdue */}
           <button
             type="button"
             onClick={onGoToSchedule}
             className="ada-surface-interactive p-5 sm:p-6 text-right flex flex-col justify-between gap-2"
           >
             <div className="flex items-center justify-between text-xs font-medium text-[#6E6E73]">
-              <span>الانتهاء المتوقع</span>
+              <span>المتأخر عن الجدول</span>
               <Calendar className="w-4 h-4 text-[#86868B]" />
             </div>
-            <div className="text-[22px] font-semibold font-mono tracking-[-0.02em] tabular-nums text-[#1D1D1F]">
-              {schedule.projectForecastFinish}
-            </div>
-            <div className="text-xs tabular-nums">
-              {schedule.projectSlippageDays > 0 ? (
-                <span className="text-[#D70015] font-medium">
-                  انزلاق +{schedule.projectSlippageDays} أيام · {schedule.criticalPathCount} حرج
-                </span>
-              ) : (
-                <span className="text-[#15803D] font-medium">
-                  مطابق للمخطط ({schedule.projectPlannedFinish})
-                </span>
-              )}
-            </div>
-          </button>
-
-          {/* KPI 3: Live WIR Register Summary */}
-          <button
-            type="button"
-            onClick={() => onGoToWir(false)}
-            className="ada-surface-interactive p-5 sm:p-6 text-right flex flex-col justify-between gap-2"
-          >
-            <div className="flex items-center justify-between text-xs font-medium text-[#6E6E73]">
-              <span>سجل طلبات الفحص (WIR)</span>
-              <ClipboardCheck className="w-4 h-4 text-[#0066CC]" />
-            </div>
-            <div className="flex items-baseline gap-2">
-              <span className="text-[30px] font-semibold tracking-[-0.03em] text-[#1D1D1F] tabular-nums leading-none">
-                {wirRegister.totals.totalPackages}
-              </span>
-              <span className="text-xs text-[#86868B]">WIR مسجل</span>
+            <div className="text-[28px] font-semibold tracking-[-0.03em] tabular-nums text-[#1D1D1F] leading-none">
+              {schedule.overdueCount}
             </div>
             <div className="text-xs text-[#6E6E73] tabular-nums">
-              <span className="text-[#15803D] font-medium">{wirRegister.totals.approved} معتمد</span>
-              {' · '}
-              <span className="text-[#4338CA] font-medium">
-                {wirRegister.totals.pendingReply} بانتظار الرد
-              </span>
-              {wirRegister.totals.rejected > 0 && (
-                <>
-                  {' · '}
-                  <span className="text-[#D70015] font-medium">
-                    {wirRegister.totals.rejected} مرفوض
-                  </span>
-                </>
-              )}
+              {schedule.projectPlannedFinish
+                ? `النهاية المخططة ${schedule.projectPlannedFinish}`
+                : `${schedule.unscheduledCount} عنصر غير مجدول`}
             </div>
           </button>
 
-          {/* KPI 4: Ready to Issue WIR & Blocked */}
+          {/* KPI 4: Ready & Attention */}
           <button
             type="button"
-            onClick={() => onGoToAttention('ready')}
+            onClick={() => onGoToAttention(evaluation.totals.attentionCount > 0 ? 'failed' : 'ready')}
             className="ada-surface-interactive p-5 sm:p-6 text-right flex flex-col justify-between gap-2"
           >
             <div className="flex items-center justify-between text-xs font-medium text-[#6E6E73]">
-              <span>الجاهزية والعوائق</span>
+              <span>جاهز للتنفيذ / ملاحظات</span>
               <AlertTriangle className="w-4 h-4 text-[#B45309]" />
             </div>
             <div className="flex items-baseline gap-2">
-              <span className="text-[30px] font-semibold tracking-[-0.03em] text-[#0066CC] tabular-nums leading-none">
+              <span className="text-[28px] font-semibold tracking-[-0.03em] text-[#1D1D1F] tabular-nums leading-none">
                 {evaluation.totals.readyToInviteCount}
               </span>
-              <span className="text-xs text-[#86868B]">جاهز للدعوة</span>
+              <span className="text-xs text-[#86868B]">جاهز</span>
             </div>
-            <div className="text-xs text-[#6E6E73] tabular-nums">
-              <span className="text-[#B45309] font-medium">
-                {evaluation.blockedItems.length} محجوب
-              </span>
-              {' · '}
-              <span className="text-[#D70015] font-medium">
-                {evaluation.totals.attentionCount} تحتاج انتباه
-              </span>
+            <div className="text-xs tabular-nums">
+              {evaluation.totals.attentionCount > 0 ? (
+                <span className="text-[#C81E1E] font-medium">
+                  {evaluation.totals.attentionCount} راسب / معلق
+                </span>
+              ) : (
+                <span className="text-[#15803D] font-medium">لا توجد ملاحظات راسبة</span>
+              )}
             </div>
           </button>
         </section>
       )}
 
-      {/* Calm Priority Alerts Surface */}
-      {project.systems.length > 0 && smartAlerts.length > 0 && (
-        <section className="ada-surface overflow-hidden">
-          <div className="px-6 py-4 border-b border-black/[0.05] flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <BellRing className="w-4 h-4 text-[#D70015] shrink-0" />
-              <h2 className="text-[15px] font-semibold text-[#1D1D1F]">
-                تنبيهات الأولوية الآن ({smartAlerts.length})
-              </h2>
-            </div>
-            <button
-              type="button"
-              onClick={() => onGoToAttention('failed')}
-              className="text-xs font-medium text-[#0066CC] hover:underline whitespace-nowrap"
-            >
-              كل ما يحتاج انتباه
-            </button>
-          </div>
-          <div className="divide-y divide-black/[0.05]">
-            {smartAlerts.map((alert) => (
-              <button
-                key={alert.id}
-                type="button"
-                onClick={alert.onClick}
-                className="w-full px-6 py-4 text-right hover:bg-black/[0.02] transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-              >
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <div
-                    className={`text-sm font-semibold ${
-                      alert.severity === 'critical' ? 'text-[#D70015]' : 'text-[#92400E]'
-                    }`}
-                  >
-                    {alert.title}
-                  </div>
-                  <div className="text-xs text-[#6E6E73]">{alert.detail}</div>
-                </div>
-                <span className="inline-flex items-center gap-1 text-xs font-medium text-[#0066CC] shrink-0">
-                  <span>{alert.ctaLabel}</span>
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                </span>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Main Two-Column Control Room Grid: Live WIRs + 14-Day Schedule Radar */}
+      {/* Alerts + 14-Day Lookahead */}
       {project.systems.length > 0 && (
-        <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-          {/* Live WIR Numbers Panel (7 columns) */}
-          <div className="lg:col-span-7 ada-surface overflow-hidden flex flex-col">
-            <div className="px-6 py-4 border-b border-black/[0.05] flex items-center justify-between gap-3">
-              <div>
-                <h2 className="text-[16px] font-semibold text-[#1D1D1F]">
-                  أرقام الـ WIR النشطة
-                </h2>
-                <p className="text-xs text-[#6E6E73] mt-0.5">
-                  متزامنة تلقائياً مع شيت WIR_Log في الإكسل
-                </p>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* Smart Alerts */}
+          <section className="bg-white rounded-3xl border border-black/[0.07] p-5 sm:p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <BellRing className="w-4 h-4 text-[#C81E1E]" />
+                <h2 className="text-base font-bold text-[#1D1D1F]">تنبيهات تحتاج انتباهك</h2>
               </div>
               <button
                 type="button"
-                onClick={() => onGoToWir(false)}
-                className="min-h-[40px] px-3 rounded-xl text-xs font-medium text-[#0066CC] hover:bg-[#0066CC]/[0.07] whitespace-nowrap shrink-0 transition-colors"
+                onClick={() => onGoToAttention('failed')}
+                className="text-xs font-semibold text-[#0066CC]"
               >
-                كل السجل ({wirRegister.totals.totalPackages})
+                عرض الكل
               </button>
             </div>
 
-            {featuredWirs.length === 0 ? (
-              <div className="p-10 text-center text-xs text-[#6E6E73] space-y-3 flex-1 flex flex-col items-center justify-center">
-                <p>لا توجد أرقام WIR مسجلة بعد.</p>
-                <button
-                  type="button"
-                  onClick={() => onGoToWir(true)}
-                  className="min-h-[44px] px-5 rounded-full bg-[#0066CC] text-white font-medium"
-                >
-                  إصدار أول WIR
-                </button>
+            {smartAlerts.length === 0 ? (
+              <div className="py-6 text-center space-y-1.5">
+                <CheckCircle2 className="w-6 h-6 text-[#15803D] mx-auto" />
+                <div className="text-sm font-semibold text-[#1D1D1F]">الوضع ممتاز</div>
+                <p className="text-xs text-[#6E6E73]">لا توجد تأخيرات حرجة أو اختبارات راسبة.</p>
               </div>
             ) : (
-              <div className="divide-y divide-black/[0.05]">
-                {featuredWirs.map((pkg) => {
-                  const stateTone =
-                    pkg.state === 'approved'
-                      ? 'text-[#15803D]'
-                      : pkg.state === 'rejected'
-                        ? 'text-[#D70015]'
-                        : 'text-[#4338CA]';
-                  const stateText =
-                    pkg.state === 'approved'
-                      ? `معتمد ${pkg.overallReviewCode ? `(Code ${pkg.overallReviewCode})` : '✓'}`
-                      : pkg.state === 'rejected'
-                        ? `ملاحظة ${pkg.overallReviewCode ? `(Code ${pkg.overallReviewCode})` : ''}`
-                        : 'بانتظار رد الاستشاري';
-
-                  return (
+              <div className="space-y-2.5">
+                {smartAlerts.map((a) => (
+                  <div
+                    key={a.id}
+                    className="p-3.5 rounded-2xl bg-[#F5F5F7] flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-[#1D1D1F] truncate">{a.title}</div>
+                      <div className="text-[11px] text-[#6E6E73] truncate mt-0.5">{a.detail}</div>
+                    </div>
                     <button
-                      key={pkg.wirNumber}
                       type="button"
-                      onClick={() =>
-                        onJumpToComponent(pkg.primarySystemId, pkg.primaryComponentId)
-                      }
-                      className="w-full px-6 py-4 text-right hover:bg-black/[0.02] transition-colors flex items-center justify-between gap-4"
+                      onClick={a.onClick}
+                      className="min-h-[34px] px-3 rounded-xl bg-white text-xs font-semibold text-[#0066CC] shrink-0 border border-black/[0.06]"
                     >
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                          <span className="text-sm font-semibold font-mono text-[#1D1D1F]">
-                            {pkg.wirNumber}
-                          </span>
-                          <span className="text-xs text-[#C7C7CC]" aria-hidden="true">
-                            ·
-                          </span>
-                          <span className="text-xs font-mono text-[#6E6E73]">
-                            {pkg.systemCodes.join('، ')}
-                          </span>
-                          <span className="text-xs text-[#C7C7CC]" aria-hidden="true">
-                            ·
-                          </span>
-                          <span className="text-xs text-[#6E6E73] tabular-nums">
-                            {pkg.items.length} {pkg.items.length === 1 ? 'اختبار' : 'اختبارات'}
-                          </span>
-                        </div>
-                        <div className="text-xs text-[#6E6E73] truncate">
-                          {pkg.items
-                            .map((i) => `${i.componentCode} (${i.testName})`)
-                            .join(' · ')}
-                        </div>
-                      </div>
-
-                      <div className="text-left shrink-0">
-                        <div className={`text-xs font-semibold ${stateTone}`}>{stateText}</div>
-                        <div className="text-[11px] font-mono tabular-nums text-[#86868B] mt-0.5">
-                          {pkg.testDate || 'بدون تاريخ'}
-                        </div>
-                      </div>
+                      {a.ctaLabel}
                     </button>
-                  );
-                })}
+                  </div>
+                ))}
               </div>
             )}
-          </div>
+          </section>
 
-          {/* 14-Day Lookahead & Overdue Radar (5 columns) */}
-          <div className="lg:col-span-5 ada-surface overflow-hidden flex flex-col">
-            <div className="px-6 py-4 border-b border-black/[0.05] flex items-center justify-between gap-2">
-              <div>
-                <h2 className="text-[16px] font-semibold text-[#1D1D1F]">
-                  الأسبوعين القادمين والمتأخر
-                </h2>
-                <p className="text-xs text-[#6E6E73] mt-0.5 font-mono tabular-nums">
-                  {schedule.todayIso}
-                </p>
+          {/* 14-Day Lookahead */}
+          <section className="bg-white rounded-3xl border border-black/[0.07] p-5 sm:p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Calendar className="w-4 h-4 text-[#0066CC]" />
+                <h2 className="text-base font-bold text-[#1D1D1F]">المستهدف خلال 14 يوم</h2>
               </div>
               <button
                 type="button"
                 onClick={onGoToSchedule}
-                className="min-h-[40px] px-3 rounded-xl text-xs font-medium text-[#0066CC] hover:bg-[#0066CC]/[0.07] whitespace-nowrap transition-colors"
+                className="text-xs font-semibold text-[#0066CC]"
               >
-                مخطط Gantt
+                فتح الجدول
               </button>
             </div>
 
             {upcomingItems.length === 0 ? (
-              <div className="p-10 text-center text-xs text-[#6E6E73] space-y-2 flex-1 flex flex-col items-center justify-center">
-                <CheckCircle2 className="w-6 h-6 text-[#15803D]" />
-                <div>لا توجد أنشطة متأخرة أو مجدولة في الأسبوعين القادمين.</div>
+              <div className="py-6 text-center space-y-1.5">
+                <div className="text-sm font-semibold text-[#1D1D1F]">
+                  لا توجد عناصر مجدولة في هذه الفترة
+                </div>
+                <p className="text-xs text-[#6E6E73]">
+                  يمكنك تحديد تواريخ للعناصر من شاشة الجدول الزمني بسهولة.
+                </p>
               </div>
             ) : (
-              <div className="divide-y divide-black/[0.05]">
+              <div className="space-y-2">
                 {upcomingItems.map((row) => (
                   <button
                     key={row.id}
                     type="button"
                     onClick={() => onJumpToComponent(row.systemId, row.componentId)}
-                    className="w-full px-6 py-4 text-right hover:bg-black/[0.02] transition-colors flex items-center justify-between gap-3"
+                    className="w-full text-right p-3 rounded-2xl bg-[#F5F5F7] hover:bg-black/[0.05] flex items-center justify-between gap-3 transition-colors"
                   >
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="flex items-center gap-1.5 text-xs">
-                        <span className="font-mono font-semibold text-[#1D1D1F]">{row.code}</span>
-                        <span className="text-[#C7C7CC]">·</span>
-                        <span className="font-mono text-[#6E6E73]">{row.systemCode}</span>
-                        {row.isCriticalPath && (
-                          <>
-                            <span className="text-[#C7C7CC]">·</span>
-                            <span className="text-[#D70015] font-medium">مسار حرج</span>
-                          </>
-                        )}
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-[#1D1D1F] truncate">
+                        <span className="font-mono ml-1.5">{row.code}</span>
+                        {row.name}
                       </div>
-                      <div className="text-xs text-[#6E6E73] truncate">{row.name}</div>
-                    </div>
-
-                    <div className="text-left shrink-0">
-                      <div
-                        className={`text-xs font-medium tabular-nums inline-flex items-center gap-1 ${
-                          row.isOverdue
-                            ? 'text-[#D70015]'
-                            : row.isBlocked
-                              ? 'text-[#B45309]'
-                              : 'text-[#1D1D1F]'
-                        }`}
-                      >
-                        {row.isBlocked ? (
-                          <Lock className="w-3 h-3" />
-                        ) : (
-                          <Clock className="w-3 h-3" />
-                        )}
-                        <span className="font-mono">{row.plannedFinish}</span>
-                      </div>
-                      <div className="text-[11px] tabular-nums text-[#86868B] mt-0.5">
-                        {row.slippageDays > 0
-                          ? `متأخر +${row.slippageDays} يوم`
-                          : `إنجاز ${row.actualPercent}%`}
+                      <div className="text-[11px] text-[#6E6E73] font-mono mt-0.5">
+                        النهاية: {row.plannedFinish}
                       </div>
                     </div>
+                    <span
+                      className={`text-[11px] font-bold px-2.5 py-1 rounded-full shrink-0 ${
+                        row.isOverdue
+                          ? 'bg-[#C81E1E]/10 text-[#C81E1E]'
+                          : 'bg-[#0066CC]/10 text-[#0066CC]'
+                      }`}
+                    >
+                      {row.isOverdue ? 'متأخر' : `${row.actualPercent}%`}
+                    </span>
                   </button>
                 ))}
               </div>
             )}
-          </div>
-        </section>
-      )}
-
-      {/* Full Systems Executive Matrix */}
-      {project.systems.length > 0 && (
-        <section className="ada-surface overflow-hidden">
-          <div className="px-6 py-4 border-b border-black/[0.05] flex items-center justify-between gap-3">
-            <div>
-              <h2 className="text-[16px] font-semibold text-[#1D1D1F]">
-                مصفوفة الأنظمة والجدول الزمني
-              </h2>
-              <p className="text-xs text-[#6E6E73] mt-0.5">
-                مقارنة حية بين الجدول الزمني، أرقام الـ WIR، ونسبة الاعتماد لكل نظام
-              </p>
-            </div>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-right border-collapse min-w-[680px]">
-              <thead>
-                <tr className="border-b border-black/[0.05] text-[11px] font-medium text-[#86868B]">
-                  <th className="py-3.5 px-6 font-medium">النظام</th>
-                  <th className="py-3.5 px-4 font-medium">البداية ← النهاية المخططة</th>
-                  <th className="py-3.5 px-4 font-medium">المتوقع / الانزلاق</th>
-                  <th className="py-3.5 px-4 font-medium">أرقام WIR</th>
-                  <th className="py-3.5 px-4 font-medium">الإنجاز</th>
-                  <th className="py-3.5 px-6 font-medium">الحالة</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-black/[0.045] text-xs">
-                {project.systems.map((sys) => {
-                  const bar = schedule.systemBars[sys.id];
-                  const ev = evaluation.systems[sys.id];
-                  if (!bar || !ev) return null;
-                  return (
-                    <tr
-                      key={sys.id}
-                      onClick={() => onOpenSystem(sys.id)}
-                      className="hover:bg-black/[0.02] cursor-pointer transition-colors"
-                    >
-                      <td className="py-4 px-6">
-                        <div className="font-semibold text-[#1D1D1F] text-[13px]">{sys.name}</div>
-                        <div className="text-[11px] text-[#86868B] font-mono mt-0.5">
-                          {sys.code} ·{' '}
-                          <span className="font-sans">{sys.components.length} عنصر</span>
-                          {bar.isCriticalPath && (
-                            <span className="font-sans text-[#D70015] font-medium">
-                              {' '}
-                              · مسار حرج
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="py-4 px-4 font-mono tabular-nums text-[#6E6E73]">
-                        {bar.plannedStart} ← {bar.plannedFinish}
-                      </td>
-                      <td className="py-4 px-4 tabular-nums">
-                        <div className="font-mono font-medium text-[#1D1D1F]">
-                          {bar.forecastFinish}
-                        </div>
-                        <div
-                          className={`text-[11px] mt-0.5 ${
-                            bar.slippageDays > 0
-                              ? 'text-[#D70015] font-medium'
-                              : 'text-[#15803D]'
-                          }`}
-                        >
-                          {bar.slippageDays > 0 ? `انزلاق +${bar.slippageDays} أيام` : 'في الموعد ✓'}
-                        </div>
-                      </td>
-                      <td className="py-4 px-4 font-mono text-[11px] text-[#1D1D1F]">
-                        {bar.activeWirs.length === 0 ? (
-                          <span className="text-[#86868B] font-sans">—</span>
-                        ) : (
-                          <span>
-                            {bar.activeWirs.slice(0, 2).join(' · ')}
-                            {bar.activeWirs.length > 2 && (
-                              <span className="text-[#86868B] font-sans">
-                                {' '}
-                                (+{bar.activeWirs.length - 2})
-                              </span>
-                            )}
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-4 px-4">
-                        <div className="flex items-center gap-2.5">
-                          <div className="w-20 h-1.5 rounded-full bg-black/[0.06] overflow-hidden">
-                            <div
-                              className="h-full rounded-full bg-[#0066CC]"
-                              style={{ width: `${ev.overallPercent}%` }}
-                            />
-                          </div>
-                          <span className="font-semibold tabular-nums text-[#1D1D1F]">
-                            {ev.overallPercent}%
-                          </span>
-                        </div>
-                      </td>
-                      <td className="py-4 px-6 font-medium whitespace-nowrap">
-                        {ev.isBlocked ? (
-                          <span className="text-[#B45309] inline-flex items-center gap-1">
-                            <Lock className="w-3.5 h-3.5" />
-                            محجوب ({bar.dependencySystemCodes.join(', ')})
-                          </span>
-                        ) : ev.isComplete ? (
-                          <span className="text-[#15803D]">مكتمل ✓</span>
-                        ) : ev.attentionCount > 0 ? (
-                          <span className="text-[#D70015]">{ev.attentionCount} ملاحظة</span>
-                        ) : (
-                          <span className="text-[#0066CC]">قيد التنفيذ</span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
-
-      {project.systems.length === 0 && (
-        <div className="ada-surface p-12 text-center space-y-4">
-          <FileSpreadsheet className="w-9 h-9 text-[#86868B] mx-auto" />
-          <div className="text-base font-semibold text-[#1D1D1F]">لا توجد بيانات في المشروع بعد</div>
-          <p className="text-sm text-[#6E6E73] max-w-md mx-auto">
-            استورد ملف الإكسل أو شيت WIR_Log ليبدأ النظام بحساب المسار الحرج والتنبيهات عنك تلقائياً.
-          </p>
-          <button
-            type="button"
-            onClick={onGoToImport}
-            className="min-h-[46px] px-6 rounded-full bg-[#0066CC] text-white text-sm font-medium hover:bg-[#0055B3] transition-colors"
-          >
-            استيراد من الإكسل
-          </button>
+          </section>
         </div>
+      )}
+
+      {/* Systems Quick Matrix */}
+      {project.systems.length > 0 && (
+        <section className="bg-white rounded-3xl border border-black/[0.07] p-5 sm:p-6 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-bold text-[#1D1D1F]">الأنظمة ({project.systems.length})</h2>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {project.systems.map((sys) => {
+              const ev = evaluation.systems[sys.id];
+              return (
+                <button
+                  key={sys.id}
+                  type="button"
+                  onClick={() => onOpenSystem(sys.id)}
+                  className="p-4 rounded-2xl bg-[#F5F5F7] hover:bg-black/[0.05] text-right flex items-center justify-between gap-3 transition-colors"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-xs font-mono font-bold text-[#0055D4]">
+                      <span>{sys.code}</span>
+                      {ev?.isBlocked && <Lock className="w-3 h-3 text-[#B45309]" />}
+                    </div>
+                    <div className="text-sm font-bold text-[#1D1D1F] truncate mt-0.5">
+                      {sys.name}
+                    </div>
+                    <div className="text-[11px] text-[#6E6E73] tabular-nums mt-0.5">
+                      {ev?.passedRequiredTests ?? 0} من {ev?.totalRequiredTests ?? 0} اختبار
+                    </div>
+                  </div>
+                  <ProgressRing percent={ev?.overallPercent ?? 0} size={46} strokeWidth={4} />
+                </button>
+              );
+            })}
+          </div>
+        </section>
       )}
     </div>
   );

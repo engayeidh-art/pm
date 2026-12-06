@@ -10,32 +10,36 @@ import {
 
 export const DEFAULT_STATUSES: StatusDefinition[] = [
   { key: 'not_started', label: 'لم يبدأ', shortLabel: 'لم يبدأ', order: 1 },
-  { key: 'ready', label: 'جاهز للاختبار', shortLabel: 'جاهز', order: 2 },
-  { key: 'invited', label: 'تمت الدعوة (WIR)', shortLabel: 'مدعو', order: 3 },
-  { key: 'done', label: 'تم الفحص', shortLabel: 'تم الفحص', order: 4 },
-  { key: 'passed', label: 'ناجح ومعتمد', shortLabel: 'ناجح', order: 5 },
-  { key: 'failed', label: 'راسب', shortLabel: 'راسب', order: 6 },
-  { key: 'retest', label: 'إعادة فحص', shortLabel: 'إعادة فحص', order: 7 },
+  { key: 'ready', label: 'جاهز للتنفيذ', shortLabel: 'جاهز', order: 2 },
+  { key: 'in_progress', label: 'قيد التنفيذ', shortLabel: 'جاري', order: 3 },
+  { key: 'passed', label: 'مكتمل / ناجح', shortLabel: 'ناجح', order: 4 },
+  { key: 'failed', label: 'راسب / ملاحظة', shortLabel: 'راسب', order: 5 },
+  { key: 'retest', label: 'إعادة فحص', shortLabel: 'إعادة', order: 6 },
+  { key: 'na', label: 'لا ينطبق (N/A)', shortLabel: 'N/A', order: 7 },
 ];
 
 export const STATUS_LABEL_MAP: Record<TestStatus, string> = {
   not_started: 'لم يبدأ',
   ready: 'جاهز',
+  in_progress: 'قيد التنفيذ',
   invited: 'تمت الدعوة',
   done: 'تم الفحص',
   passed: 'ناجح',
   failed: 'راسب',
   retest: 'إعادة فحص',
+  na: 'لا ينطبق',
 };
 
 export const STATUS_NEXT_QUICK_CYCLE: Record<TestStatus, TestStatus> = {
   not_started: 'ready',
-  ready: 'invited',
-  invited: 'done',
+  ready: 'in_progress',
+  in_progress: 'passed',
+  invited: 'passed',
   done: 'passed',
   passed: 'passed',
   failed: 'retest',
-  retest: 'invited',
+  retest: 'passed',
+  na: 'not_started',
 };
 
 export const DEFAULT_COMPONENT_TYPES: ComponentTypeDef[] = [

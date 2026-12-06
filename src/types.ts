@@ -1,11 +1,13 @@
 export type TestStatus =
   | 'not_started'
   | 'ready'
+  | 'in_progress'
   | 'invited'
   | 'done'
   | 'passed'
   | 'failed'
-  | 'retest';
+  | 'retest'
+  | 'na';
 
 export type ReviewCode = '' | 'A' | 'B' | 'C' | 'D';
 
@@ -214,7 +216,6 @@ export interface ProjectTemplate {
 export type AppScreen =
   | 'control'
   | 'schedule'
-  | 'wir'
   | 'projects'
   | 'setup'
   | 'import'

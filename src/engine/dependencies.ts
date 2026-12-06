@@ -136,11 +136,11 @@ function buildIndexes(project: Project) {
 }
 
 export function isTestPassed(test: ComponentTest): boolean {
-  return test.status === 'passed';
+  return test.status === 'passed' || test.status === 'na';
 }
 
 export function isComponentComplete(comp: ComponentItem): boolean {
-  const requiredTests = comp.tests.filter((t) => t.required);
+  const requiredTests = comp.tests.filter((t) => t.required && t.status !== 'na');
   const testsDone =
     requiredTests.length === 0 ? true : requiredTests.every((t) => t.status === 'passed');
 
@@ -667,7 +667,7 @@ export function evaluateProject(project: Project): ProjectEvaluation {
           });
         }
 
-        // Ready to invite: not blocked, not already passed/invited/done/failed/retest
+        // Ready to execute: not blocked, not already passed/na/in_progress/failed/retest
         const isReadyToInvite =
           !isBlocked && (test.status === 'ready' || test.status === 'not_started');
 
@@ -683,13 +683,13 @@ export function evaluateProject(project: Project): ProjectEvaluation {
             test,
             reasons: [
               test.status === 'ready'
-                ? 'جاهز ومكتمل المتطلبات — بانتظار إصدار دعوة WIR'
-                : 'جميع المتطلبات السابقة مكتملة — يمكن البدء والدعوة',
+                ? 'جاهز للتنفيذ — المتطلبات السابقة مكتملة'
+                : 'جميع المتطلبات السابقة مكتملة — يمكن البدء الآن',
             ],
           });
         }
 
-        if (test.required) {
+        if (test.required && test.status !== 'na') {
           compTotalReq += 1;
           sysTotalReq += 1;
           totalRequiredTestsAll += 1;
@@ -730,13 +730,19 @@ export function evaluateProject(project: Project): ProjectEvaluation {
         warnings: inheritedCompWarnings,
         totalRequiredTests: compTotalReq,
         passedRequiredTests: compPassedReq,
-        testPercent: compTotalReq > 0 ? Math.round((compPassedReq / compTotalReq) * 100) : 100,
+        testPercent:
+          compTotalReq > 0
+            ? Math.min(100, Math.max(0, Math.round((compPassedReq / compTotalReq) * 100)))
+            : 100,
         bulkPercent,
         isComplete: isComponentComplete(comp),
       };
     }
 
-    const testPercent = sysTotalReq > 0 ? Math.round((sysPassedReq / sysTotalReq) * 100) : 0;
+    const testPercent =
+      sysTotalReq > 0
+        ? Math.min(100, Math.max(0, Math.round((sysPassedReq / sysTotalReq) * 100)))
+        : 0;
     const bulkPercent =
       sysBulkPlanned > 0 ? Math.min(100, Math.round((sysBulkTested / sysBulkPlanned) * 100)) : 0;
 

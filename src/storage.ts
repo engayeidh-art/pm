@@ -229,3 +229,82 @@ export async function setActiveProjectId(projectId: string | null): Promise<void
   }
   await idbPut(STORES.META, { key: 'activeProjectId', value: projectId }, 'activeProjectId');
 }
+
+// --- Cloudflare Personal Sync API (Offline-First + Timestamp Merge) ---
+
+export interface CloudSyncConfig {
+  workerUrl: string;
+  syncKey: string;
+  lastSyncedAt?: string;
+}
+
+export async function getCloudSyncConfig(): Promise<CloudSyncConfig | null> {
+  const item = await idbGet<{ key: string; value: CloudSyncConfig }>(
+    STORES.META,
+    'cloudSyncConfig'
+  );
+  return item?.value ?? null;
+}
+
+export async function setCloudSyncConfig(config: CloudSyncConfig | null): Promise<void> {
+  if (!config) {
+    await idbDelete(STORES.META, 'cloudSyncConfig');
+    return;
+  }
+  await idbPut(STORES.META, { key: 'cloudSyncConfig', value: config }, 'cloudSyncConfig');
+}
+
+export async function syncProjectsWithCloud(
+  localProjects: Project[]
+): Promise<{ projects: Project[]; syncedAt: string } | null> {
+  const cfg = await getCloudSyncConfig();
+  if (!cfg || !cfg.workerUrl.trim()) return null;
+
+  const baseUrl = cfg.workerUrl.trim().replace(/\/+$/, '');
+  const endpoint = `${baseUrl}/sync`;
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (cfg.syncKey.trim()) {
+    headers['X-Madar-Key'] = cfg.syncKey.trim();
+  }
+
+  // 1. Pull remote first so we never overwrite newer remote edits
+  const getRes = await fetch(endpoint, { method: 'GET', headers });
+  if (!getRes.ok) {
+    throw new Error(`Cloud pull failed (${getRes.status})`);
+  }
+  const remotePayload = (await getRes.json()) as { projects?: Project[] };
+  const remoteProjects = Array.isArray(remotePayload.projects) ? remotePayload.projects : [];
+
+  // 2. Timestamp-safe merge (newer updatedAt wins per project)
+  const mergedMap = new Map<string, Project>();
+  for (const r of remoteProjects) mergedMap.set(r.id, r);
+  for (const l of localProjects) {
+    const r = mergedMap.get(l.id);
+    if (!r || String(l.updatedAt) >= String(r.updatedAt)) {
+      mergedMap.set(l.id, l);
+    }
+  }
+  const mergedList = Array.from(mergedMap.values());
+
+  // 3. Push merged state back to Cloudflare Worker
+  const putRes = await fetch(endpoint, {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify({ projects: mergedList }),
+  });
+  if (!putRes.ok) {
+    throw new Error(`Cloud push failed (${putRes.status})`);
+  }
+  const putPayload = (await putRes.json()) as { projects?: Project[]; syncedAt?: string };
+  const finalProjects = Array.isArray(putPayload.projects) ? putPayload.projects : mergedList;
+  const syncedAt = putPayload.syncedAt ?? new Date().toISOString();
+
+  for (const p of finalProjects) {
+    await idbPut(STORES.PROJECTS, p as unknown as Record<string, unknown>, p.id);
+  }
+  await setCloudSyncConfig({ ...cfg, lastSyncedAt: syncedAt });
+
+  return { projects: finalProjects, syncedAt };
+}
