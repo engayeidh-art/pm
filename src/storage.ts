@@ -158,6 +158,7 @@ export async function saveProject(project: Project): Promise<void> {
 }
 
 export async function deleteProject(projectId: string): Promise<void> {
+  await recordDeletedProjectId(projectId);
   await Promise.all([
     idbDelete(STORES.PROJECTS, projectId),
     idbDelete(STORES.FILE_HANDLES, projectId),
@@ -230,81 +231,214 @@ export async function setActiveProjectId(projectId: string | null): Promise<void
   await idbPut(STORES.META, { key: 'activeProjectId', value: projectId }, 'activeProjectId');
 }
 
-// --- Cloudflare Personal Sync API (Offline-First + Timestamp Merge) ---
+// --- /api/sync Test-by-Test Merge & Offline-First Sync ---
 
-export interface CloudSyncConfig {
-  workerUrl: string;
-  syncKey: string;
-  lastSyncedAt?: string;
+export async function getDeletedProjectIds(): Promise<string[]> {
+  const item = await idbGet<{ key: string; value: string[] }>(STORES.META, 'deletedProjectIds');
+  return Array.isArray(item?.value) ? item.value : [];
 }
 
-export async function getCloudSyncConfig(): Promise<CloudSyncConfig | null> {
-  const item = await idbGet<{ key: string; value: CloudSyncConfig }>(
+export async function recordDeletedProjectId(projectId: string): Promise<void> {
+  const existing = await getDeletedProjectIds();
+  if (existing.includes(projectId)) return;
+  await idbPut(
     STORES.META,
-    'cloudSyncConfig'
+    { key: 'deletedProjectIds', value: [...existing, projectId] },
+    'deletedProjectIds'
   );
-  return item?.value ?? null;
 }
 
-export async function setCloudSyncConfig(config: CloudSyncConfig | null): Promise<void> {
-  if (!config) {
-    await idbDelete(STORES.META, 'cloudSyncConfig');
-    return;
+export async function getPendingCloudSync(): Promise<boolean> {
+  const item = await idbGet<{ key: string; value: boolean }>(STORES.META, 'pendingCloudSync');
+  return Boolean(item?.value);
+}
+
+export async function setPendingCloudSync(pending: boolean): Promise<void> {
+  await idbPut(STORES.META, { key: 'pendingCloudSync', value: pending }, 'pendingCloudSync');
+}
+
+function getTestTimestamp(test: { updatedAt?: string; history?: { timestamp: string }[] }, fallback: string): string {
+  return test.updatedAt || test.history?.[0]?.timestamp || fallback || '';
+}
+
+function mergeTwoTests<T extends { id: string; updatedAt?: string; history?: { id: string; timestamp: string }[] }>(
+  localTest: T,
+  remoteTest: T,
+  localProjUpdated: string,
+  remoteProjUpdated: string
+): T {
+  const localTs = getTestTimestamp(localTest, localProjUpdated);
+  const remoteTs = getTestTimestamp(remoteTest, remoteProjUpdated);
+  const winner = localTs >= remoteTs ? localTest : remoteTest;
+
+  // Merge history entries by id so neither device's history is lost
+  const histMap = new Map<string, { id: string; timestamp: string }>();
+  for (const h of remoteTest.history ?? []) histMap.set(h.id, h);
+  for (const h of localTest.history ?? []) histMap.set(h.id, h);
+  const mergedHistory = Array.from(histMap.values()).sort((a, b) =>
+    b.timestamp.localeCompare(a.timestamp)
+  );
+
+  return {
+    ...winner,
+    history: mergedHistory,
+  };
+}
+
+/**
+ * Merges local and remote projects test-by-test using per-test `updatedAt` timestamps,
+ * unioning new systems/components/tests from both devices while respecting deleted IDs.
+ */
+export function mergeProjectsTestByTest(
+  localProjects: Project[],
+  remoteProjects: Project[],
+  deletedProjectIds: string[] = []
+): Project[] {
+  const deletedProjSet = new Set(deletedProjectIds);
+  const localMap = new Map(localProjects.map((p) => [p.id, p]));
+  const remoteMap = new Map(remoteProjects.map((p) => [p.id, p]));
+  const allProjectIds = new Set([...localMap.keys(), ...remoteMap.keys()]);
+
+  const merged: Project[] = [];
+
+  for (const pid of allProjectIds) {
+    if (deletedProjSet.has(pid)) continue;
+    const local = localMap.get(pid);
+    const remote = remoteMap.get(pid);
+
+    if (!local && remote) {
+      merged.push(remote);
+      continue;
+    }
+    if (local && !remote) {
+      merged.push(local);
+      continue;
+    }
+    if (!local || !remote) continue;
+
+    const deletedItemIds = new Set<string>([
+      ...(local.deletedIds ?? []),
+      ...(remote.deletedIds ?? []),
+    ]);
+
+    const baseProject =
+      String(local.updatedAt) >= String(remote.updatedAt) ? local : remote;
+
+    const sysMap = new Map<string, Project['systems'][number]>();
+    for (const sys of remote.systems) {
+      if (!deletedItemIds.has(sys.id)) sysMap.set(sys.id, sys);
+    }
+
+    for (const lSys of local.systems) {
+      if (deletedItemIds.has(lSys.id)) continue;
+      const rSys = sysMap.get(lSys.id);
+      if (!rSys) {
+        sysMap.set(lSys.id, lSys);
+        continue;
+      }
+
+      const compMap = new Map<string, Project['systems'][number]['components'][number]>();
+      for (const rc of rSys.components) {
+        if (!deletedItemIds.has(rc.id)) compMap.set(rc.id, rc);
+      }
+
+      for (const lc of lSys.components) {
+        if (deletedItemIds.has(lc.id)) continue;
+        const rc = compMap.get(lc.id);
+        if (!rc) {
+          compMap.set(lc.id, lc);
+          continue;
+        }
+
+        const testMap = new Map(rc.tests.map((t) => [t.id, t]));
+        for (const lt of lc.tests) {
+          if (deletedItemIds.has(lt.id)) {
+            testMap.delete(lt.id);
+            continue;
+          }
+          const rt = testMap.get(lt.id);
+          if (!rt) {
+            testMap.set(lt.id, lt);
+          } else {
+            testMap.set(
+              lt.id,
+              mergeTwoTests(lt, rt, local.updatedAt, remote.updatedAt)
+            );
+          }
+        }
+
+        const mergedCompBase =
+          String(local.updatedAt) >= String(remote.updatedAt) ? lc : rc;
+        compMap.set(lc.id, {
+          ...mergedCompBase,
+          tests: Array.from(testMap.values()).filter((t) => !deletedItemIds.has(t.id)),
+        });
+      }
+
+      const mergedSysBase =
+        String(local.updatedAt) >= String(remote.updatedAt) ? lSys : rSys;
+      sysMap.set(lSys.id, {
+        ...mergedSysBase,
+        components: Array.from(compMap.values()),
+      });
+    }
+
+    merged.push({
+      ...baseProject,
+      updatedAt:
+        String(local.updatedAt) >= String(remote.updatedAt)
+          ? local.updatedAt
+          : remote.updatedAt,
+      deletedIds: Array.from(deletedItemIds),
+      systems: Array.from(sysMap.values()),
+    });
   }
-  await idbPut(STORES.META, { key: 'cloudSyncConfig', value: config }, 'cloudSyncConfig');
+
+  return merged;
 }
 
-export async function syncProjectsWithCloud(
+export async function syncWithApiSync(
   localProjects: Project[]
 ): Promise<{ projects: Project[]; syncedAt: string } | null> {
-  const cfg = await getCloudSyncConfig();
-  if (!cfg || !cfg.workerUrl.trim()) return null;
+  const deletedIds = await getDeletedProjectIds();
 
-  const baseUrl = cfg.workerUrl.trim().replace(/\/+$/, '');
-  const endpoint = `${baseUrl}/sync`;
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-  };
-  if (cfg.syncKey.trim()) {
-    headers['X-Madar-Key'] = cfg.syncKey.trim();
-  }
-
-  // 1. Pull remote first so we never overwrite newer remote edits
-  const getRes = await fetch(endpoint, { method: 'GET', headers });
+  // Pull from existing /api/sync behind the deployed password gate
+  const getRes = await fetch('/api/sync', {
+    method: 'GET',
+    credentials: 'include',
+  });
   if (!getRes.ok) {
-    throw new Error(`Cloud pull failed (${getRes.status})`);
+    throw new Error(`تعذرت المزامنة (${getRes.status})`);
   }
-  const remotePayload = (await getRes.json()) as { projects?: Project[] };
+  const remotePayload = (await getRes.json()) as {
+    projects?: Project[];
+    deletedProjectIds?: string[];
+  };
   const remoteProjects = Array.isArray(remotePayload.projects) ? remotePayload.projects : [];
+  const combinedDeleted = Array.from(
+    new Set([...deletedIds, ...(remotePayload.deletedProjectIds ?? [])])
+  );
 
-  // 2. Timestamp-safe merge (newer updatedAt wins per project)
-  const mergedMap = new Map<string, Project>();
-  for (const r of remoteProjects) mergedMap.set(r.id, r);
-  for (const l of localProjects) {
-    const r = mergedMap.get(l.id);
-    if (!r || String(l.updatedAt) >= String(r.updatedAt)) {
-      mergedMap.set(l.id, l);
-    }
-  }
-  const mergedList = Array.from(mergedMap.values());
+  const mergedProjects = mergeProjectsTestByTest(localProjects, remoteProjects, combinedDeleted);
 
-  // 3. Push merged state back to Cloudflare Worker
-  const putRes = await fetch(endpoint, {
+  const putRes = await fetch('/api/sync', {
     method: 'PUT',
-    headers,
-    body: JSON.stringify({ projects: mergedList }),
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      projects: mergedProjects,
+      deletedProjectIds: combinedDeleted,
+    }),
   });
   if (!putRes.ok) {
-    throw new Error(`Cloud push failed (${putRes.status})`);
+    throw new Error(`تعذر رفع التعديلات (${putRes.status})`);
   }
-  const putPayload = (await putRes.json()) as { projects?: Project[]; syncedAt?: string };
-  const finalProjects = Array.isArray(putPayload.projects) ? putPayload.projects : mergedList;
-  const syncedAt = putPayload.syncedAt ?? new Date().toISOString();
 
-  for (const p of finalProjects) {
+  const syncedAt = new Date().toISOString();
+  for (const p of mergedProjects) {
     await idbPut(STORES.PROJECTS, p as unknown as Record<string, unknown>, p.id);
   }
-  await setCloudSyncConfig({ ...cfg, lastSyncedAt: syncedAt });
+  await setPendingCloudSync(false);
 
-  return { projects: finalProjects, syncedAt };
+  return { projects: mergedProjects, syncedAt };
 }

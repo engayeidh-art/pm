@@ -110,6 +110,7 @@ export interface ComponentTest {
   reviewCode: ReviewCode;
   testDate: string;
   note: string;
+  updatedAt?: string;
   history: TestHistoryEntry[];
 }
 
@@ -202,6 +203,7 @@ export interface Project {
   dependencies: DependencyRule[];
   fileSync?: FileSyncMetadata;
   pendingChangesCount: number;
+  deletedIds?: string[];
 }
 
 export interface ProjectTemplate {

@@ -4,6 +4,7 @@ import { createDefaultSetup } from '../defaults';
 import { evaluateProject } from './dependencies';
 import { autoDetectMapping } from './excel';
 import { evaluateProjectSchedule } from './schedule';
+import { mergeProjectsTestByTest } from '../storage';
 import { Project } from '../types';
 
 describe('Personal QA/QC Upgrades (N/A math, Whole-Token Mapping, Honest Schedule)', () => {
@@ -130,5 +131,90 @@ describe('Personal QA/QC Upgrades (N/A math, Whole-Token Mapping, Honest Schedul
     assert.equal(sched.criticalPathCount, 0);
     assert.equal(sched.componentBars['c1'].isUnscheduled, true);
     assert.equal(sched.componentBars['c1'].plannedStart, '');
+  });
+
+  it('mergeProjectsTestByTest keeps two different test edits from two devices and honors deletions', () => {
+    const setup = createDefaultSetup();
+    const baseProj: Project = {
+      id: 'p_sync',
+      name: 'Sync Project',
+      code: 'SYN',
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-02T00:00:00Z',
+      setup,
+      dependencies: [],
+      pendingChangesCount: 0,
+      systems: [
+        {
+          id: 'sys1',
+          code: 'LV',
+          name: 'LV',
+          components: [
+            {
+              id: 'c1',
+              systemId: 'sys1',
+              typeId: 'cable',
+              code: 'CBL-1',
+              name: 'Cable 1',
+              parentId: null,
+              location: 'GF',
+              tests: [
+                {
+                  id: 't1',
+                  templateId: 'cbl_megger',
+                  name: 'Megger',
+                  order: 1,
+                  required: true,
+                  status: 'not_started',
+                  wirNumber: '',
+                  reviewCode: '',
+                  testDate: '',
+                  note: '',
+                  updatedAt: '2026-01-01T10:00:00Z',
+                  history: [],
+                },
+                {
+                  id: 't2',
+                  templateId: 'cbl_cont',
+                  name: 'Continuity',
+                  order: 2,
+                  required: true,
+                  status: 'not_started',
+                  wirNumber: '',
+                  reviewCode: '',
+                  testDate: '',
+                  note: '',
+                  updatedAt: '2026-01-01T10:00:00Z',
+                  history: [],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    // Device A updates t1
+    const deviceA = structuredClone(baseProj);
+    deviceA.updatedAt = '2026-01-03T08:00:00Z';
+    deviceA.systems[0].components[0].tests[0].status = 'passed';
+    deviceA.systems[0].components[0].tests[0].updatedAt = '2026-01-03T08:00:00Z';
+
+    // Device B updates t2 later
+    const deviceB = structuredClone(baseProj);
+    deviceB.updatedAt = '2026-01-03T09:00:00Z';
+    deviceB.systems[0].components[0].tests[1].status = 'failed';
+    deviceB.systems[0].components[0].tests[1].note = 'Open circuit';
+    deviceB.systems[0].components[0].tests[1].updatedAt = '2026-01-03T09:00:00Z';
+
+    const deletedProj = structuredClone(baseProj);
+    deletedProj.id = 'p_deleted';
+
+    const merged = mergeProjectsTestByTest([deviceA], [deviceB, deletedProj], ['p_deleted']);
+    assert.equal(merged.length, 1);
+    const mergedTests = merged[0].systems[0].components[0].tests;
+    assert.equal(mergedTests.find((t) => t.id === 't1')?.status, 'passed');
+    assert.equal(mergedTests.find((t) => t.id === 't2')?.status, 'failed');
+    assert.equal(mergedTests.find((t) => t.id === 't2')?.note, 'Open circuit');
   });
 });

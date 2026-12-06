@@ -34,11 +34,10 @@ import {
   STATUS_LABEL_MAP,
 } from './defaults';
 import {
-  CloudSyncConfig,
   deleteProject,
   deleteTemplate,
   getActiveProjectId,
-  getCloudSyncConfig,
+  getPendingCloudSync,
   loadFileHandle,
   loadOriginalWorkbook,
   loadProjects,
@@ -48,9 +47,9 @@ import {
   saveProject,
   saveTemplate,
   setActiveProjectId,
-  setCloudSyncConfig,
+  setPendingCloudSync,
   StoredFileHandleRecord,
-  syncProjectsWithCloud,
+  syncWithApiSync,
 } from './storage';
 import { evaluateProject } from './engine/dependencies';
 import { evaluateProjectSchedule } from './engine/schedule';
@@ -102,9 +101,8 @@ export default function App() {
   const [attentionInitialTab, setAttentionInitialTab] = useState<AttentionTab>('failed');
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
 
-  // Cloudflare Cloud Sync state
-  const [cloudModalOpen, setCloudModalOpen] = useState(false);
-  const [cloudCfg, setCloudCfg] = useState<CloudSyncConfig>({ workerUrl: '', syncKey: '' });
+  // /api/sync state
+  const [pendingCloudSync, setPendingCloudSyncState] = useState(false);
   const [cloudSyncing, setCloudSyncing] = useState(false);
   const [cloudStatusMsg, setCloudStatusMsg] = useState<string | null>(null);
 
@@ -176,6 +174,8 @@ export default function App() {
         let loadedProjects = await loadProjects();
         const loadedTemplates = await loadTemplates();
         const savedActiveId = await getActiveProjectId();
+        const pendingSync = await getPendingCloudSync();
+        if (mounted) setPendingCloudSyncState(pendingSync);
 
         // Ensure older saved projects have plannedStart/plannedFinish mapping keys gracefully
         loadedProjects = loadedProjects.map((p) => ({
@@ -392,6 +392,8 @@ export default function App() {
         };
         activeProjectRef.current = next;
         void saveProject(next);
+        setPendingCloudSyncState(true);
+        void setPendingCloudSync(true);
         if (triggerExcelSync) {
           scheduleAutoSaveToDisk();
         }
@@ -623,13 +625,15 @@ export default function App() {
                         const summary = statusChanged
                           ? `تغيير الحالة: ${STATUS_LABEL_MAP[t.status]} ← ${STATUS_LABEL_MAP[patch.status]}`
                           : 'تحديث بيانات الاختبار (WIR / ملاحظات)';
+                        const now = new Date().toISOString();
                         return {
                           ...t,
                           ...patch,
+                          updatedAt: now,
                           history: [
                             {
                               id: generateId('hist'),
-                              timestamp: new Date().toISOString(),
+                              timestamp: now,
                               previousStatus: t.status,
                               newStatus: patch.status,
                               wirNumber: patch.wirNumber,
@@ -718,6 +722,7 @@ export default function App() {
                 status: upd.status,
                 testDate: upd.testDate ?? t.testDate,
                 note: upd.note !== undefined ? upd.note : t.note,
+                updatedAt: now,
                 history: [
                   {
                     id: generateId('hist'),
@@ -745,25 +750,19 @@ export default function App() {
     handleUpdateProject(() => restored);
   };
 
-  const handleRunCloudSync = async (overrideCfg?: CloudSyncConfig) => {
+  const handleRunCloudSync = async () => {
     setCloudSyncing(true);
     setCloudStatusMsg(null);
     try {
-      if (overrideCfg) {
-        await setCloudSyncConfig(overrideCfg);
-        setCloudCfg(overrideCfg);
-      }
-      const res = await syncProjectsWithCloud(projects);
-      if (!res) {
-        setCloudStatusMsg('يرجى إدخال رابط Cloudflare Worker أولاً.');
-        return;
-      }
+      const res = await syncWithApiSync(projects);
+      if (!res) return;
       setProjects(res.projects);
+      setPendingCloudSyncState(false);
       if (!activeProjectId && res.projects[0]) {
         setActiveProjId(res.projects[0].id);
         await setActiveProjectId(res.projects[0].id);
       }
-      setCloudStatusMsg(`تمت المزامنة بنجاح (${res.syncedAt.slice(11, 19)})`);
+      setCloudStatusMsg(`تمت المزامنة (${res.syncedAt.slice(11, 19)})`);
     } catch (err) {
       setCloudStatusMsg(err instanceof Error ? err.message : 'تعذرت المزامنة');
     } finally {
@@ -1091,17 +1090,31 @@ export default function App() {
           )}
           <button
             type="button"
-            onClick={async () => {
-              const existing = await getCloudSyncConfig();
-              if (existing) setCloudCfg(existing);
-              setCloudStatusMsg(null);
-              setCloudModalOpen(true);
-            }}
-            className="w-full flex items-center gap-2.5 min-h-[42px] px-3 rounded-xl text-[13px] font-medium text-[#1D1D1F] hover:bg-black/[0.04] transition-colors"
+            disabled={cloudSyncing}
+            onClick={() => void handleRunCloudSync()}
+            className={`w-full flex items-center justify-between gap-2 min-h-[42px] px-3 rounded-xl text-[13px] font-medium transition-colors ${
+              pendingCloudSync
+                ? 'bg-[#B45309]/[0.1] text-[#92400E] hover:bg-[#B45309]/[0.16]'
+                : 'text-[#1D1D1F] hover:bg-black/[0.04]'
+            }`}
           >
-            <Cloud className="w-4 h-4 text-[#0066CC] shrink-0" />
-            <span>مزامنة Cloudflare</span>
+            <span className="flex items-center gap-2.5 truncate">
+              <Cloud className="w-4 h-4 text-[#0066CC] shrink-0" />
+              <span className="truncate">
+                {cloudSyncing
+                  ? 'جاري المزامنة...'
+                  : pendingCloudSync
+                  ? 'تعديلات لم تُرفع بعد'
+                  : 'مزامنة الآن'}
+              </span>
+            </span>
+            {pendingCloudSync && (
+              <span className="w-2 h-2 rounded-full bg-[#B45309] shrink-0" />
+            )}
           </button>
+          {cloudStatusMsg && (
+            <div className="px-3 text-[11px] text-[#6E6E73] truncate">{cloudStatusMsg}</div>
+          )}
           <a
             href="/logout"
             className="w-full flex items-center gap-2.5 min-h-[42px] px-3 rounded-xl text-[13px] font-medium text-[#6E6E73] hover:text-[#D70015] hover:bg-[#D70015]/[0.06] transition-colors"
@@ -1544,78 +1557,6 @@ export default function App() {
         )}
       </ModalPortal>
 
-      {/* Cloudflare Personal Sync Modal (via Portal) */}
-      <ModalPortal open={cloudModalOpen} onClose={() => setCloudModalOpen(false)}>
-        <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Cloud className="w-5 h-5 text-[#0066CC]" />
-              <h2 className="text-base font-bold text-[#1D1D1F]">مزامنة Cloudflare الشخصية</h2>
-            </div>
-            <button
-              type="button"
-              onClick={() => setCloudModalOpen(false)}
-              className="min-h-[34px] min-w-[34px] rounded-full bg-black/[0.05] flex items-center justify-center"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
-          <p className="text-xs text-[#6E6E73] leading-relaxed">
-            اربط التطبيق بـ Cloudflare Worker الخاص بك لمزامنة مشاريعك بين اللابتوب والجوال تلقائياً بدون فقدان أي بيانات.
-          </p>
-
-          <label className="block space-y-1">
-            <span className="text-xs font-semibold text-[#6E6E73]">رابط Worker</span>
-            <input
-              type="url"
-              value={cloudCfg.workerUrl}
-              onChange={(e) => setCloudCfg((c) => ({ ...c, workerUrl: e.target.value }))}
-              className="w-full min-h-[42px] px-3 rounded-xl bg-[#F5F5F7] text-xs font-mono"
-            />
-          </label>
-
-          <label className="block space-y-1">
-            <span className="text-xs font-semibold text-[#6E6E73]">مفتاح المزامنة الشخصي (Sync Key)</span>
-            <input
-              type="password"
-              value={cloudCfg.syncKey}
-              onChange={(e) => setCloudCfg((c) => ({ ...c, syncKey: e.target.value }))}
-              className="w-full min-h-[42px] px-3 rounded-xl bg-[#F5F5F7] text-xs font-mono"
-            />
-          </label>
-
-          {cloudCfg.lastSyncedAt && (
-            <div className="text-[11px] text-[#6E6E73] font-mono">
-              آخر مزامنة: {cloudCfg.lastSyncedAt}
-            </div>
-          )}
-
-          {cloudStatusMsg && (
-            <div className="p-2.5 rounded-xl bg-[#F5F5F7] text-xs font-semibold text-[#1D1D1F]">
-              {cloudStatusMsg}
-            </div>
-          )}
-
-          <div className="flex justify-end gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => setCloudModalOpen(false)}
-              className="min-h-[40px] px-4 rounded-xl bg-[#F5F5F7] text-xs font-semibold"
-            >
-              إغلاق
-            </button>
-            <button
-              type="button"
-              disabled={cloudSyncing}
-              onClick={() => void handleRunCloudSync(cloudCfg)}
-              className="min-h-[40px] px-5 rounded-xl bg-[#0066CC] text-white text-xs font-bold disabled:opacity-50"
-            >
-              {cloudSyncing ? 'جاري المزامنة...' : 'حفظ ومزامنة الآن'}
-            </button>
-          </div>
-        </div>
-      </ModalPortal>
     </div>
   );
 }
