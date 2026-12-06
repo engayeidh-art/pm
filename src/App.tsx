@@ -72,7 +72,7 @@ import {
   writeBufferToHandle,
 } from './engine/fileSync';
 import { SyncIndicator } from './components/SyncIndicator';
-import { ControlRoomView } from './components/ControlRoomView';
+import { TodayView } from './components/TodayView';
 import { ScheduleView } from './components/ScheduleView';
 import { ProjectsView } from './components/ProjectsView';
 import { ProjectSetupView } from './components/ProjectSetupView';
@@ -873,7 +873,7 @@ export default function App() {
   };
 
   const SCREEN_LABELS: Partial<Record<AppScreen, string>> = {
-    control: 'غرفة التحكم',
+    control: 'اليوم',
     schedule: 'الجدول الزمني',
     attention: 'المتابعة والأولويات',
     systems: 'الأنظمة',
@@ -921,8 +921,8 @@ export default function App() {
   }[] = [
     {
       key: 'control',
-      label: 'غرفة التحكم',
-      mobileLabel: 'التحكم',
+      label: 'اليوم',
+      mobileLabel: 'اليوم',
       icon: <Gauge className="w-5 h-5" />,
       disabled: !activeProject,
     },
@@ -1192,7 +1192,7 @@ export default function App() {
           )}
 
           {screen === 'control' && activeProject && evaluation && scheduleEval && (
-            <ControlRoomView
+            <TodayView
               project={activeProject}
               evaluation={evaluation}
               schedule={scheduleEval}
@@ -1200,15 +1200,24 @@ export default function App() {
                 setSelectedSystemId(sysId);
                 setHighlightedComponentId(null);
                 setHighlightedTestId(null);
-                setReturnContext({ screen: 'control', label: 'غرفة التحكم' });
+                setReturnContext({ screen: 'control', label: 'اليوم' });
                 setScreen('tree');
               }}
               onJumpToComponent={handleJumpToTarget}
-              onGoToSchedule={() => setScreen('schedule')}
-              onGoToAttention={(tab) => {
-                if (tab) setAttentionInitialTab(tab);
-                setScreen('attention');
+              onQuickUpdateStatus={(sysId, compId, testId, newStatus) => {
+                const sys = activeProject.systems.find((s) => s.id === sysId);
+                const comp = sys?.components.find((c) => c.id === compId);
+                const test = comp?.tests.find((t) => t.id === testId);
+                if (!test) return;
+                handleUpdateTest(sysId, compId, testId, {
+                  status: newStatus,
+                  wirNumber: test.wirNumber,
+                  reviewCode: test.reviewCode,
+                  testDate: new Date().toISOString().slice(0, 10),
+                  note: test.note,
+                });
               }}
+              onGoToSchedule={() => setScreen('schedule')}
               onGoToImport={() => setScreen('import')}
               onGoToExport={() => setScreen('export')}
               onOpenGlobalSearch={() => setGlobalSearchOpen(true)}
