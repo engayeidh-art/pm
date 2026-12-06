@@ -997,6 +997,15 @@ export default function App() {
       label: 'اليوم',
       mobileLabel: 'اليوم',
       icon: <Gauge className="w-5 h-5" />,
+      badge: evaluation ? evaluation.totals.attentionCount : 0,
+      badgeTone: 'red',
+      disabled: !activeProject,
+    },
+    {
+      key: 'systems',
+      label: 'الأنظمة',
+      mobileLabel: 'الأنظمة',
+      icon: <Layers className="w-5 h-5" />,
       disabled: !activeProject,
     },
     {
@@ -1009,53 +1018,24 @@ export default function App() {
       disabled: !activeProject,
     },
     {
-      key: 'systems',
-      label: 'الأنظمة والشجرة',
-      mobileLabel: 'الأنظمة',
-      icon: <Layers className="w-5 h-5" />,
-      disabled: !activeProject,
-    },
-    {
-      key: 'attention',
-      label: 'المتابعة والأولويات',
-      mobileLabel: 'المتابعة',
-      icon: <AlertTriangle className="w-5 h-5" />,
-      badge: evaluation ? evaluation.totals.attentionCount : 0,
-      badgeTone: 'red',
-      disabled: !activeProject,
-    },
-    {
       key: 'import',
-      label: 'استيراد وربط الإكسل',
-      mobileLabel: 'الإكسل',
+      label: 'الملف',
+      mobileLabel: 'الملف',
       icon: <FileSpreadsheet className="w-5 h-5" />,
+      badge: activeProject?.pendingChangesCount || 0,
+      badgeTone: 'blue',
       disabled: !activeProject,
     },
     {
       key: 'setup',
-      label: 'إعداد المشروع',
-      mobileLabel: 'الإعداد',
+      label: 'الإعدادات',
+      mobileLabel: 'الإعدادات',
       icon: <SlidersHorizontal className="w-5 h-5" />,
-      disabled: !activeProject,
-    },
-    {
-      key: 'export',
-      label: 'التصدير والمزامنة',
-      mobileLabel: 'التصدير',
-      icon: <Download className="w-5 h-5" />,
-      disabled: !activeProject,
-    },
-    {
-      key: 'projects',
-      label: 'المشاريع',
-      mobileLabel: 'المشاريع',
-      icon: <FolderKanban className="w-5 h-5" />,
     },
   ];
 
-  // Primary 4 mobile bottom tabs + 5th "المزيد" drawer for secondary screens
-  const mobilePrimaryTabs = [navItems[0], navItems[1], navItems[2], navItems[3]];
-  const mobileDrawerItems = [navItems[4], navItems[5], navItems[6], navItems[7]];
+  const mobilePrimaryTabs = navItems;
+  const mobileDrawerItems: typeof navItems = [];
 
   if (booting) {
     return (
@@ -1118,7 +1098,10 @@ export default function App() {
           <nav className="space-y-1">
             {navItems.map((item) => {
               const active =
-                screen === item.key || (screen === 'tree' && item.key === 'systems');
+                screen === item.key ||
+                (screen === 'tree' && item.key === 'systems') ||
+                (screen === 'export' && item.key === 'import') ||
+                (screen === 'projects' && item.key === 'setup');
               return (
                 <button
                   key={item.key}
@@ -1126,6 +1109,10 @@ export default function App() {
                   disabled={item.disabled}
                   onClick={() => {
                     if (item.key === 'systems') setSelectedSystemId(null);
+                    if (item.key === 'setup' && !activeProject) {
+                      setScreen('projects');
+                      return;
+                    }
                     setScreen(item.key);
                   }}
                   className={`w-full flex items-center justify-between gap-3 min-h-[42px] px-3 rounded-xl text-[13.5px] transition-all disabled:opacity-35 ${
@@ -1311,36 +1298,106 @@ export default function App() {
             />
           )}
 
-          {screen === 'projects' && (
-            <ProjectsView
-              projects={projects}
-              activeProjectId={activeProjectId}
-              templates={templates}
-              onSelectProject={handleSelectProject}
-              onCreateProject={handleCreateProject}
-              onDeleteProject={handleDeleteProject}
-              onDeleteTemplate={handleDeleteTemplate}
-              onDownloadSampleExcel={handleDownloadSampleExcel}
-            />
+          {(screen === 'setup' || screen === 'projects') && (
+            <div className="space-y-5">
+              <div className="inline-flex p-1 rounded-2xl bg-black/[0.05]">
+                {activeProject && (
+                  <button
+                    type="button"
+                    onClick={() => setScreen('setup')}
+                    className={`min-h-[40px] px-4 rounded-xl text-xs font-bold transition-all ${
+                      screen === 'setup' ? 'bg-white text-[#1D1D1F] shadow-xs' : 'text-[#6E6E73]'
+                    }`}
+                  >
+                    إعداد المشروع
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setScreen('projects')}
+                  className={`min-h-[40px] px-4 rounded-xl text-xs font-bold transition-all ${
+                    screen === 'projects' ? 'bg-white text-[#1D1D1F] shadow-xs' : 'text-[#6E6E73]'
+                  }`}
+                >
+                  المشاريع
+                </button>
+              </div>
+
+              {screen === 'projects' && (
+                <ProjectsView
+                  projects={projects}
+                  activeProjectId={activeProjectId}
+                  templates={templates}
+                  onSelectProject={handleSelectProject}
+                  onCreateProject={handleCreateProject}
+                  onDeleteProject={handleDeleteProject}
+                  onDeleteTemplate={handleDeleteTemplate}
+                  onDownloadSampleExcel={handleDownloadSampleExcel}
+                />
+              )}
+
+              {screen === 'setup' && activeProject && (
+                <ProjectSetupView
+                  project={activeProject}
+                  templates={templates}
+                  onUpdateProject={(updater) => handleUpdateProject(updater, false)}
+                  onSaveAsTemplate={handleSaveAsTemplate}
+                  onApplyTemplate={handleApplyTemplate}
+                  onGoToImport={() => setScreen('import')}
+                />
+              )}
+            </div>
           )}
 
-          {screen === 'setup' && activeProject && (
-            <ProjectSetupView
-              project={activeProject}
-              templates={templates}
-              onUpdateProject={(updater) => handleUpdateProject(updater, false)}
-              onSaveAsTemplate={handleSaveAsTemplate}
-              onApplyTemplate={handleApplyTemplate}
-              onGoToImport={() => setScreen('import')}
-            />
-          )}
+          {(screen === 'import' || screen === 'export') && activeProject && (
+            <div className="space-y-5">
+              <div className="inline-flex p-1 rounded-2xl bg-black/[0.05]">
+                <button
+                  type="button"
+                  onClick={() => setScreen('import')}
+                  className={`min-h-[40px] px-4 rounded-xl text-xs font-bold transition-all ${
+                    screen === 'import' ? 'bg-white text-[#1D1D1F] shadow-xs' : 'text-[#6E6E73]'
+                  }`}
+                >
+                  استيراد وربط الإكسل
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScreen('export')}
+                  className={`min-h-[40px] px-4 rounded-xl text-xs font-bold transition-all ${
+                    screen === 'export' ? 'bg-white text-[#1D1D1F] shadow-xs' : 'text-[#6E6E73]'
+                  }`}
+                >
+                  التصدير والمزامنة
+                </button>
+              </div>
 
-          {screen === 'import' && activeProject && (
-            <ImportView
-              project={activeProject}
-              onConfirmImport={handleConfirmImport}
-              onDownloadSampleExcel={handleDownloadSampleExcel}
-            />
+              {screen === 'import' && (
+                <ImportView
+                  project={activeProject}
+                  onConfirmImport={handleConfirmImport}
+                  onDownloadSampleExcel={handleDownloadSampleExcel}
+                />
+              )}
+
+              {screen === 'export' && evaluation && (
+                <ExportView
+                  project={activeProject}
+                  evaluation={evaluation}
+                  syncState={syncState}
+                  hasLinkedHandle={Boolean(linkedHandleRecord)}
+                  onSaveDirectlyNow={flushDirectWriteToDisk}
+                  onCheckExternalChanges={async () => {
+                    if (activeProject && linkedHandleRecord) {
+                      await checkExternalChangesForProject(activeProject, linkedHandleRecord, true);
+                    }
+                  }}
+                  onDownloadUpdatedExcel={handleDownloadUpdatedExcel}
+                  onCreateBackupNow={handleCreateBackupNow}
+                  onGoToImport={() => setScreen('import')}
+                />
+              )}
+            </div>
           )}
 
           {screen === 'systems' && activeProject && evaluation && (
@@ -1408,24 +1465,6 @@ export default function App() {
               }}
             />
           )}
-
-          {screen === 'export' && activeProject && evaluation && (
-            <ExportView
-              project={activeProject}
-              evaluation={evaluation}
-              syncState={syncState}
-              hasLinkedHandle={Boolean(linkedHandleRecord)}
-              onSaveDirectlyNow={flushDirectWriteToDisk}
-              onCheckExternalChanges={async () => {
-                if (activeProject && linkedHandleRecord) {
-                  await checkExternalChangesForProject(activeProject, linkedHandleRecord, true);
-                }
-              }}
-              onDownloadUpdatedExcel={handleDownloadUpdatedExcel}
-              onCreateBackupNow={handleCreateBackupNow}
-              onGoToImport={() => setScreen('import')}
-            />
-          )}
         </div>
       </main>
 
@@ -1434,7 +1473,10 @@ export default function App() {
         <div className="grid grid-cols-5 items-center h-[58px] px-1">
           {mobilePrimaryTabs.map((item) => {
             const active =
-              screen === item.key || (screen === 'tree' && item.key === 'systems');
+              screen === item.key ||
+              (screen === 'tree' && item.key === 'systems') ||
+              (screen === 'export' && item.key === 'import') ||
+              (screen === 'projects' && item.key === 'setup');
             return (
               <button
                 key={item.key}
