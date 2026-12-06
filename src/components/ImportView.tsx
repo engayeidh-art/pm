@@ -221,60 +221,86 @@ export function ImportView({
         </div>
       )}
 
-      {/* Step 1: Choose Source */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {/* Direct File System Access API Card */}
-        <div className="bg-white rounded-2xl border border-black/[0.08] p-5 sm:p-6 flex flex-col justify-between gap-4">
-          <div className="space-y-2">
-            <div className="flex items-center gap-2 text-sm font-bold text-[#1D1D1F]">
-              <HardDrive className="w-4 h-4 text-[#0055D4]" />
-              <span>اربط ملف إكسل مباشرة من جهازك</span>
+      {/* Step 1: Choose Source — Adapts cleanly to Chrome Desktop (Direct Link) vs iPhone/Safari (Upload & Export) */}
+      {fsSupported ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {/* Direct File System Access API Card */}
+          <div className="bg-white rounded-2xl border border-black/[0.08] p-5 sm:p-6 flex flex-col justify-between gap-4">
+            <div className="space-y-2">
+              <div className="flex items-center gap-2 text-sm font-bold text-[#1D1D1F]">
+                <HardDrive className="w-4 h-4 text-[#0055D4]" />
+                <span>اربط ملف إكسل مباشرة من جهازك</span>
+              </div>
+              <p className="text-xs text-[#6E6E73] leading-relaxed">
+                يقرأ الملف مباشرة من القرص، يحفظ كل تعديل تلقائياً بعد ثانيتين في نفس الخلايا، وينشئ نسخة احتياطية قبل أول كتابة.
+              </p>
             </div>
-            <p className="text-xs text-[#6E6E73] leading-relaxed">
-              {fsSupported
-                ? 'يقرأ الملف مباشرة من القرص، يحفظ كل تعديل تلقائياً بعد ثانيتين في نفس الخلايا، وينشئ نسخة احتياطية قبل أول كتابة.'
-                : 'متصفحك الحالي (مثل Safari أو iPhone) لا يدعم الربط المباشر بالقرص — استخدم الرفع القياسي وزر التصدير.'}
-            </p>
+            <button
+              type="button"
+              onClick={handleLinkLocalFile}
+              className="w-full min-h-[46px] px-4 rounded-xl bg-[#0055D4] text-white text-sm font-semibold hover:bg-[#0044AD] inline-flex items-center justify-center gap-2 transition-colors"
+            >
+              <FolderOpen className="w-4 h-4" />
+              <span>اربط ملف (.xlsx)</span>
+            </button>
           </div>
-          <button
-            type="button"
-            disabled={!fsSupported}
-            onClick={handleLinkLocalFile}
-            className="w-full min-h-[46px] px-4 rounded-xl bg-[#0055D4] text-white text-sm font-semibold hover:bg-[#0044AD] disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2 transition-colors"
-          >
-            <FolderOpen className="w-4 h-4" />
-            <span>اربط ملف (.xlsx)</span>
-          </button>
-        </div>
 
-        {/* Standard Upload Card (All Browsers / Safari / iOS) */}
-        <div className="bg-white rounded-2xl border border-black/[0.08] p-5 sm:p-6 flex flex-col justify-between gap-4">
-          <div className="space-y-2">
-            <div className="flex items-center gap-2 text-sm font-bold text-[#1D1D1F]">
-              <Upload className="w-4 h-4 text-[#1D1D1F]" />
-              <span>رفع ملف إكسل (لجميع المتصفحات والجوال)</span>
+          {/* Standard Upload Card */}
+          <div className="bg-white rounded-2xl border border-black/[0.08] p-5 sm:p-6 flex flex-col justify-between gap-4">
+            <div className="space-y-2">
+              <div className="flex items-center gap-2 text-sm font-bold text-[#1D1D1F]">
+                <Upload className="w-4 h-4 text-[#1D1D1F]" />
+                <span>رفع ملف إكسل (استيراد وتصدير)</span>
+              </div>
+              <p className="text-xs text-[#6E6E73] leading-relaxed">
+                ارفع ملف .xlsx للمعاينة والدمج بالكود، ثم صدّر نفس الملف الأصلي محدّثاً بنفس الشيتات والأعمدة.
+              </p>
+            </div>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".xlsx,.xls"
+              onChange={handleUploadChange}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="w-full min-h-[46px] px-4 rounded-xl bg-[#F5F5F7] text-[#1D1D1F] text-sm font-semibold hover:bg-black/[0.08] inline-flex items-center justify-center gap-2 transition-colors"
+            >
+              <Upload className="w-4 h-4" />
+              <span>اختيار ملف من الجهاز</span>
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="bg-white rounded-2xl border border-black/[0.08] p-5 sm:p-6 space-y-4">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2 text-base font-bold text-[#1D1D1F]">
+              <Upload className="w-4 h-4 text-[#0055D4]" />
+              <span>رفع ملف إكسل (.xlsx) من الجهاز أو iCloud Files</span>
             </div>
             <p className="text-xs text-[#6E6E73] leading-relaxed">
-              ارفع ملف .xlsx للمعاينة والدمج بالكود، ثم صدّر نفس الملف الأصلي محدّثاً بنفس الشيتات والأعمدة.
+              اختر ملف الإكسل للمعاينة والدمج بدون تكرار، وبعد التعديل في الموقع صدّره وحفظه بضغطة واحدة. (الربط المباشر التلقائي بالقرص متاح على Chrome في الكمبيوتر).
             </p>
           </div>
           <input
             ref={fileInputRef}
             type="file"
-            accept=".xlsx,.xls"
+            accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             onChange={handleUploadChange}
             className="hidden"
           />
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="w-full min-h-[46px] px-4 rounded-xl bg-[#F5F5F7] text-[#1D1D1F] text-sm font-semibold hover:bg-black/[0.08] inline-flex items-center justify-center gap-2 transition-colors"
+            className="w-full sm:w-auto min-h-[48px] px-6 rounded-xl bg-[#0055D4] text-white text-sm font-semibold hover:bg-[#0044AD] inline-flex items-center justify-center gap-2 transition-colors"
           >
             <Upload className="w-4 h-4" />
-            <span>اختيار ملف من الجهاز</span>
+            <span>اختيار ملف إكسل (.xlsx)</span>
           </button>
         </div>
-      </div>
+      )}
 
       {/* Step 2 & 3: Sheet Selector, Mapping Review, and Diagnostic Preview */}
       {loadedFile && preview && (

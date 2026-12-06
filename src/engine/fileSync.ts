@@ -216,15 +216,47 @@ export async function writeBufferToHandle(
 }
 
 export function downloadWorkbookBuffer(buffer: ArrayBuffer, fileName: string): void {
+  const safeName = fileName.endsWith('.xlsx') ? fileName : `${fileName}.xlsx`;
   const blob = new Blob([buffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = fileName.endsWith('.xlsx') ? fileName : `${fileName}.xlsx`;
+  anchor.download = safeName;
   document.body.appendChild(anchor);
   anchor.click();
   document.body.removeChild(anchor);
   setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+/**
+ * On iPhone / Safari mobile, offers native iOS Share Sheet (Save to Files / WhatsApp / Mail)
+ * when available, and gracefully falls back to standard file download everywhere else.
+ */
+export async function shareOrDownloadWorkbook(
+  buffer: ArrayBuffer,
+  fileName: string
+): Promise<'shared' | 'downloaded'> {
+  const safeName = fileName.endsWith('.xlsx') ? fileName : `${fileName}.xlsx`;
+  try {
+    const file = new File([buffer], safeName, {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    const nav = navigator as Navigator & {
+      canShare?: (data: { files?: File[] }) => boolean;
+      share?: (data: { files?: File[]; title?: string }) => Promise<void>;
+    };
+    if (!isFileSystemAccessSupported() && nav.canShare && nav.share && nav.canShare({ files: [file] })) {
+      await nav.share({ files: [file], title: safeName });
+      return 'shared';
+    }
+  } catch (err: unknown) {
+    const e = err as { name?: string };
+    if (e?.name === 'AbortError') {
+      return 'shared';
+    }
+  }
+  downloadWorkbookBuffer(buffer, safeName);
+  return 'downloaded';
 }

@@ -9,8 +9,10 @@ import {
   Gauge,
   Layers,
   Lock,
+  LogOut,
   Menu,
   RefreshCw,
+  Search,
   SlidersHorizontal,
   X,
 } from 'lucide-react';
@@ -48,6 +50,7 @@ import {
 } from './storage';
 import { evaluateProject } from './engine/dependencies';
 import { evaluateProjectSchedule, extractWirRegister } from './engine/schedule';
+import { WirLogUpdateAction } from './engine/wirPaste';
 import {
   buildUpdatedWorkbookBuffer,
   computeExternalDiff,
@@ -62,6 +65,7 @@ import {
   ensureHandlePermission,
   isFileSystemAccessSupported,
   readFileFromHandle,
+  shareOrDownloadWorkbook,
   writeBufferToHandle,
 } from './engine/fileSync';
 import { SyncIndicator } from './components/SyncIndicator';
@@ -75,6 +79,7 @@ import { SystemsView } from './components/SystemsView';
 import { SystemTreeView } from './components/SystemTreeView';
 import { AttentionTab, AttentionView } from './components/AttentionView';
 import { ExportView } from './components/ExportView';
+import { GlobalSearchModal } from './components/GlobalSearchModal';
 
 export default function App() {
   const [booting, setBooting] = useState(true);
@@ -84,11 +89,13 @@ export default function App() {
   const [screen, setScreen] = useState<AppScreen>('control');
   const [showMobileMenu, setShowMobileMenu] = useState(false);
 
-  // Navigation context for Tree, Attention, and WIR Batch Modal
+  // Navigation context for Tree, Schedule, Attention, WIR Batch Modal, and Global Search
   const [selectedSystemId, setSelectedSystemId] = useState<string | null>(null);
+  const [highlightedSystemId, setHighlightedSystemId] = useState<string | null>(null);
   const [highlightedComponentId, setHighlightedComponentId] = useState<string | null>(null);
   const [attentionInitialTab, setAttentionInitialTab] = useState<AttentionTab>('failed');
   const [openWirBatchOnEnter, setOpenWirBatchOnEnter] = useState(false);
+  const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
 
   // Direct Excel File Sync state
   const [linkedHandleRecord, setLinkedHandleRecord] = useState<StoredFileHandleRecord | null>(null);
@@ -127,43 +134,55 @@ export default function App() {
     [activeProject, evaluation]
   );
 
-  // --- Initial Boot Load from src/storage.ts ---
+  // --- Global Keyboard Shortcuts (⌘K / Ctrl+K / / to open Global Search) ---
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!activeProjectRef.current) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setGlobalSearchOpen((prev) => !prev);
+        return;
+      }
+      if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName?.toUpperCase();
+        if (
+          tag === 'INPUT' ||
+          tag === 'TEXTAREA' ||
+          tag === 'SELECT' ||
+          target?.isContentEditable
+        ) {
+          return;
+        }
+        e.preventDefault();
+        setGlobalSearchOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // --- Initial Boot Load from src/storage.ts (No Auto-Demo Creation) ---
   useEffect(() => {
     let mounted = true;
     (async () => {
       try {
         let loadedProjects = await loadProjects();
         const loadedTemplates = await loadTemplates();
-        let savedActiveId = await getActiveProjectId();
+        const savedActiveId = await getActiveProjectId();
 
-        if (loadedProjects.length === 0) {
-          const sample = createSampleProject();
-          const sampleBuf = generateSampleWorkbookBuffer();
-          await saveProject(sample);
-          await saveOriginalWorkbook({
-            projectId: sample.id,
-            fileName: 'sample-electrical-qaqc.xlsx',
-            sheetName: 'Electrical_QAQC',
-            buffer: sampleBuf,
-            updatedAt: new Date().toISOString(),
-          });
-          await setActiveProjectId(sample.id);
-          loadedProjects = [sample];
-          savedActiveId = sample.id;
-        } else {
-          // Ensure older saved projects have plannedStart/plannedFinish mapping keys gracefully
-          loadedProjects = loadedProjects.map((p) => ({
-            ...p,
-            setup: {
-              ...p.setup,
-              mapping: {
-                ...p.setup.mapping,
-                plannedStart: p.setup.mapping.plannedStart || 'Planned Start',
-                plannedFinish: p.setup.mapping.plannedFinish || 'Planned Finish',
-              },
+        // Ensure older saved projects have plannedStart/plannedFinish mapping keys gracefully
+        loadedProjects = loadedProjects.map((p) => ({
+          ...p,
+          setup: {
+            ...p.setup,
+            mapping: {
+              ...p.setup.mapping,
+              plannedStart: p.setup.mapping.plannedStart || 'Planned Start',
+              plannedFinish: p.setup.mapping.plannedFinish || 'Planned Finish',
             },
-          }));
-        }
+          },
+        }));
 
         if (!mounted) return;
         setProjects(loadedProjects);
@@ -450,11 +469,13 @@ export default function App() {
 
   const handleSaveAsTemplate = async (name: string, description: string) => {
     if (!activeProject) return;
+    const now = new Date().toISOString();
     const tpl: ProjectTemplate = {
       id: generateId('ptpl'),
       name,
       description,
-      createdAt: new Date().toISOString(),
+      createdAt: now,
+      updatedAt: now,
       setup: structuredClone(activeProject.setup),
     };
     await saveTemplate(tpl);
@@ -728,6 +749,54 @@ export default function App() {
     });
   };
 
+  const handleBatchApplyWirLogUpdates = (updates: WirLogUpdateAction[]) => {
+    if (updates.length === 0) return;
+    const byTestId = new Map(updates.map((u) => [u.testId, u]));
+    const now = new Date().toISOString();
+
+    handleUpdateProject((prev) => ({
+      ...prev,
+      systems: prev.systems.map((sys) => ({
+        ...sys,
+        components: sys.components.map((comp) => {
+          const hasAny = comp.tests.some((t) => byTestId.has(t.id));
+          if (!hasAny) return comp;
+          return {
+            ...comp,
+            dirty: true,
+            tests: comp.tests.map((t) => {
+              const upd = byTestId.get(t.id);
+              if (!upd) return t;
+              const prevStatus = t.status;
+              return {
+                ...t,
+                status: upd.status,
+                wirNumber: upd.wirNumber || t.wirNumber,
+                reviewCode: upd.reviewCode || t.reviewCode,
+                testDate: upd.testDate || t.testDate,
+                note: upd.note || t.note,
+                history: [
+                  {
+                    id: generateId('hist'),
+                    timestamp: now,
+                    previousStatus: prevStatus,
+                    newStatus: upd.status,
+                    wirNumber: upd.wirNumber || t.wirNumber,
+                    reviewCode: upd.reviewCode || t.reviewCode,
+                    testDate: upd.testDate || t.testDate,
+                    note: upd.note || t.note,
+                    summary: `تحديث سريع من سجل WIR: ${STATUS_LABEL_MAP[prevStatus]} ← ${STATUS_LABEL_MAP[upd.status]}`,
+                  },
+                  ...t.history,
+                ],
+              };
+            }),
+          };
+        }),
+      })),
+    }));
+  };
+
   const handleUpdateBulkQty = (
     systemId: string,
     componentId: string,
@@ -767,14 +836,18 @@ export default function App() {
   };
 
   // --- Export & Download Helpers ---
-  const handleDownloadUpdatedExcel = async (includeSummarySheet: boolean) => {
+  const handleDownloadUpdatedExcel = async (
+    includeSummarySheet: boolean,
+    includeWirLogSheet = true
+  ) => {
     if (!activeProject) return;
     const stored = await loadOriginalWorkbook(activeProject.id);
     const buffer = buildUpdatedWorkbookBuffer(stored?.buffer ?? null, activeProject, {
       includeSummarySheet,
+      includeWirLogSheet,
     });
     const baseName = activeProject.fileSync?.fileName || `${activeProject.code}_QAQC.xlsx`;
-    downloadWorkbookBuffer(buffer, baseName);
+    await shareOrDownloadWorkbook(buffer, baseName);
   };
 
   const handleCreateBackupNow = async () => {
@@ -825,11 +898,22 @@ export default function App() {
 
   const handleJumpToTarget = (systemId: string, componentId?: string) => {
     setSelectedSystemId(systemId);
+    setHighlightedSystemId(systemId);
     setHighlightedComponentId(componentId ?? null);
     setScreen('tree');
     if (componentId) {
       window.setTimeout(() => setHighlightedComponentId(null), 3500);
     }
+  };
+
+  const handleJumpToSchedule = (systemId: string, componentId?: string) => {
+    setHighlightedSystemId(systemId);
+    setHighlightedComponentId(componentId ?? null);
+    setScreen('schedule');
+    window.setTimeout(() => {
+      setHighlightedSystemId(null);
+      setHighlightedComponentId(null);
+    }, 4500);
   };
 
   const selectedSystem = useMemo(() => {
@@ -934,39 +1018,55 @@ export default function App() {
 
   return (
     <div className="min-h-dvh bg-[#F5F5F7] text-[#1D1D1F] flex flex-col lg:flex-row">
-      {/* Desktop Right-Side RTL Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-[272px] lg:shrink-0 lg:sticky lg:top-0 lg:h-dvh bg-white border-l border-black/[0.07] p-5 justify-between overflow-y-auto">
+      {/* Desktop Right-Side RTL Frosted macOS Sidebar */}
+      <aside className="hidden lg:flex lg:flex-col lg:w-[276px] lg:shrink-0 lg:sticky lg:top-0 lg:h-dvh bg-[#FAFAFC]/90 backdrop-blur-2xl border-l border-black/[0.06] px-4 py-5 justify-between overflow-y-auto">
         <div className="space-y-5">
-          <div className="px-2 pt-1">
+          <div className="px-2.5 pt-1">
             <button
               type="button"
               onClick={() => setScreen(activeProject ? 'control' : 'projects')}
-              className="text-xl font-bold tracking-tight text-[#1D1D1F] whitespace-nowrap"
+              className="text-[20px] font-semibold tracking-[-0.02em] text-[#1D1D1F] whitespace-nowrap hover:opacity-80 transition-opacity"
             >
               مدار المشاريع
             </button>
           </div>
 
           {projects.length > 0 && (
-            <div className="space-y-1.5">
-              <label className="block px-2 text-[11px] font-semibold text-[#86868B]">
-                المشروع النشط
-              </label>
-              <select
-                value={activeProjectId ?? ''}
-                onChange={(e) => handleSelectProject(e.target.value)}
-                className="w-full min-h-[44px] px-3 rounded-xl bg-[#F5F5F7] border border-black/[0.07] text-xs font-semibold text-[#1D1D1F] truncate"
-              >
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.code} — {p.name}
-                  </option>
-                ))}
-              </select>
+            <div className="space-y-2">
+              <div className="space-y-1">
+                <label className="block px-2.5 text-[11px] font-medium text-[#86868B]">
+                  المشروع النشط
+                </label>
+                <select
+                  value={activeProjectId ?? ''}
+                  onChange={(e) => handleSelectProject(e.target.value)}
+                  className="w-full min-h-[42px] px-3 rounded-xl bg-white shadow-[0_1px_2px_rgba(0,0,0,0.04),inset_0_0_0_1px_rgba(0,0,0,0.07)] text-xs font-semibold text-[#1D1D1F] truncate cursor-pointer"
+                >
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.code} — {p.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {activeProject && (
+                <button
+                  type="button"
+                  onClick={() => setGlobalSearchOpen(true)}
+                  className="w-full min-h-[42px] px-3 rounded-xl bg-black/[0.04] hover:bg-black/[0.065] text-xs text-[#6E6E73] flex items-center justify-between gap-2 transition-colors"
+                >
+                  <span className="flex items-center gap-2 truncate">
+                    <Search className="w-3.5 h-3.5 text-[#0066CC] shrink-0" />
+                    <span className="truncate font-medium text-[#1D1D1F]">بحث عن جهاز أو WIR...</span>
+                  </span>
+                  <kbd className="font-mono text-[10px] text-[#86868B] shrink-0">⌘K</kbd>
+                </button>
+              )}
             </div>
           )}
 
-          <nav className="space-y-0.5">
+          <nav className="space-y-1">
             {navItems.map((item) => {
               const active =
                 screen === item.key || (screen === 'tree' && item.key === 'systems');
@@ -979,20 +1079,22 @@ export default function App() {
                     if (item.key === 'systems') setSelectedSystemId(null);
                     setScreen(item.key);
                   }}
-                  className={`w-full flex items-center justify-between gap-3 min-h-[44px] px-3.5 rounded-xl text-sm font-medium transition-colors disabled:opacity-35 ${
+                  className={`w-full flex items-center justify-between gap-3 min-h-[42px] px-3 rounded-xl text-[13.5px] transition-all disabled:opacity-35 ${
                     active
-                      ? 'bg-[#0055D4]/[0.09] text-[#0055D4] font-semibold'
-                      : 'text-[#6E6E73] hover:text-[#1D1D1F] hover:bg-black/[0.03]'
+                      ? 'bg-white text-[#1D1D1F] font-semibold shadow-[0_1px_3px_rgba(0,0,0,0.06),inset_0_0_0_1px_rgba(0,0,0,0.045)]'
+                      : 'text-[#6E6E73] font-medium hover:text-[#1D1D1F] hover:bg-black/[0.035]'
                   }`}
                 >
-                  <span className="flex items-center gap-3 whitespace-nowrap">
-                    {item.icon}
+                  <span className="flex items-center gap-2.5 whitespace-nowrap">
+                    <span className={active ? 'text-[#0066CC]' : 'text-[#86868B]'}>
+                      {item.icon}
+                    </span>
                     <span>{item.label}</span>
                   </span>
                   {item.badge && item.badge > 0 ? (
                     <span
-                      className={`text-xs font-bold tabular-nums ${
-                        item.badgeTone === 'red' ? 'text-[#C81E1E]' : 'text-[#0055D4]'
+                      className={`text-[11px] font-semibold tabular-nums ${
+                        item.badgeTone === 'red' ? 'text-[#D70015]' : 'text-[#0066CC]'
                       }`}
                     >
                       {item.badge}
@@ -1004,30 +1106,49 @@ export default function App() {
           </nav>
         </div>
 
-        {activeProject && (
-          <div className="pt-4 border-t border-black/[0.06] mt-4">
+        <div className="pt-4 border-t border-black/[0.06] mt-4 space-y-2">
+          {activeProject && (
             <SyncIndicator
               state={syncState}
               fileName={activeProject.fileSync?.fileName}
               pendingCount={activeProject.pendingChangesCount}
               onAction={handleSyncIndicatorClick}
             />
-          </div>
-        )}
+          )}
+          <a
+            href="/logout"
+            className="w-full flex items-center gap-2.5 min-h-[42px] px-3 rounded-xl text-[13px] font-medium text-[#6E6E73] hover:text-[#D70015] hover:bg-[#D70015]/[0.06] transition-colors"
+          >
+            <LogOut className="w-4 h-4 shrink-0" />
+            <span>تسجيل خروج</span>
+          </a>
+        </div>
       </aside>
 
-      {/* Mobile Compact Sticky Top Bar (52px) */}
-      <header className="lg:hidden sticky top-0 z-30 h-[52px] bg-white/90 backdrop-blur-md border-b border-black/[0.07] px-3 flex items-center justify-between gap-2">
+      {/* Mobile Compact Translucent Glass Top Bar (52px) with Instant Search Bar */}
+      <header className="lg:hidden sticky top-0 z-30 h-[52px] bg-white/82 backdrop-blur-2xl border-b border-black/[0.06] px-3 flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={() => setScreen(activeProject ? 'control' : 'projects')}
-          className="text-base font-bold tracking-tight text-[#1D1D1F] whitespace-nowrap shrink-0 px-1"
+          className="text-[15px] font-semibold tracking-[-0.015em] text-[#1D1D1F] whitespace-nowrap shrink-0 px-1"
         >
           مدار المشاريع
         </button>
 
         {activeProject && (
-          <div className="flex items-center gap-1 min-w-0">
+          <button
+            type="button"
+            onClick={() => setGlobalSearchOpen(true)}
+            className="flex-1 min-w-0 h-[36px] px-3 rounded-xl bg-black/[0.05] flex items-center gap-2 text-xs text-[#6E6E73] active:bg-black/[0.09] transition-colors"
+            aria-label="بحث شامل عن جهاز أو WIR"
+          >
+            <Search className="w-3.5 h-3.5 text-[#0066CC] shrink-0" />
+            <span className="truncate">ابحث عن جهاز، لوحة، WIR...</span>
+          </button>
+        )}
+
+        {activeProject && (
+          <div className="flex items-center gap-1 shrink-0">
             <SyncIndicator
               compact
               state={syncState}
@@ -1040,8 +1161,8 @@ export default function App() {
       </header>
 
       {/* Main Content Area */}
-      <main className="flex-1 min-w-0 px-4 sm:px-6 lg:px-10 py-5 sm:py-8 pb-24 lg:pb-12">
-        <div className="max-w-6xl mx-auto space-y-5">
+      <main className="flex-1 min-w-0 px-4 sm:px-7 lg:px-11 py-6 sm:py-9 pb-24 lg:pb-14">
+        <div key={screen} className="max-w-[1140px] mx-auto space-y-6 ada-view-enter">
           {lockBannerMessage && (
             <div className="p-4 rounded-2xl bg-[#C81E1E]/[0.08] border border-[#C81E1E]/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 text-xs sm:text-sm font-semibold text-[#C81E1E]">
@@ -1089,6 +1210,7 @@ export default function App() {
                 setScreen('attention');
               }}
               onGoToImport={() => setScreen('import')}
+              onOpenGlobalSearch={() => setGlobalSearchOpen(true)}
             />
           )}
 
@@ -1096,13 +1218,17 @@ export default function App() {
             <ScheduleView
               project={activeProject}
               schedule={scheduleEval}
+              highlightedSystemId={highlightedSystemId}
+              highlightedComponentId={highlightedComponentId}
               onUpdateScheduleDates={handleUpdateScheduleDates}
               onJumpToComponent={handleJumpToTarget}
             />
           )}
 
-          {screen === 'wir' && activeProject && evaluation && wirRegister && (
+          {screen === 'wir' && activeProject && evaluation && scheduleEval && wirRegister && (
             <WirRegisterView
+              project={activeProject}
+              schedule={scheduleEval}
               wirRegister={wirRegister}
               evaluation={evaluation}
               autoOpenBatchModal={openWirBatchOnEnter}
@@ -1110,6 +1236,7 @@ export default function App() {
               onJumpToComponent={handleJumpToTarget}
               onBatchIssueWir={handleBatchIssueWir}
               onUpdateWirReply={handleUpdateWirReply}
+              onBatchApplyWirLogUpdates={handleBatchApplyWirLogUpdates}
             />
           )}
 
@@ -1226,8 +1353,8 @@ export default function App() {
         </div>
       </main>
 
-      {/* Mobile Fixed Bottom Navigation Bar (58px height) */}
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/92 backdrop-blur-md border-t border-black/[0.08] pb-safe">
+      {/* Mobile Fixed Translucent Bottom Navigation Bar (58px height) */}
+      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/82 backdrop-blur-2xl border-t border-black/[0.06] pb-safe">
         <div className="grid grid-cols-5 items-center h-[58px] px-1">
           {mobilePrimaryTabs.map((item) => {
             const active =
@@ -1335,8 +1462,42 @@ export default function App() {
                 </button>
               ))}
             </div>
+
+            <a
+              href="/logout"
+              className="w-full flex items-center justify-center gap-2 min-h-[48px] px-4 rounded-2xl border border-[#C81E1E]/20 bg-[#C81E1E]/[0.05] text-sm font-semibold text-[#C81E1E] active:bg-[#C81E1E]/[0.12]"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>تسجيل خروج</span>
+            </a>
           </div>
         </div>
+      )}
+
+      {/* Global Instant Search Spotlight & Asset Status Card */}
+      {activeProject && evaluation && scheduleEval && (
+        <GlobalSearchModal
+          open={globalSearchOpen}
+          project={activeProject}
+          evaluation={evaluation}
+          schedule={scheduleEval}
+          onClose={() => setGlobalSearchOpen(false)}
+          onJumpToTree={handleJumpToTarget}
+          onJumpToSchedule={handleJumpToSchedule}
+          onQuickUpdateTestStatus={(sysId, compId, testId, newStatus) => {
+            const sys = activeProject.systems.find((s) => s.id === sysId);
+            const comp = sys?.components.find((c) => c.id === compId);
+            const test = comp?.tests.find((t) => t.id === testId);
+            if (!test) return;
+            handleUpdateTest(sysId, compId, testId, {
+              status: newStatus,
+              wirNumber: test.wirNumber,
+              reviewCode: test.reviewCode,
+              testDate: test.testDate || new Date().toISOString().slice(0, 10),
+              note: test.note,
+            });
+          }}
+        />
       )}
 
       {/* External Excel File Change Diff & Merge Modal */}

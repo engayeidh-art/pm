@@ -834,6 +834,118 @@ export function mergeImportIntoProject(
     }
   }
 
+  // Also merge updates from an accompanying WIR_Log sheet (if present in the workbook, e.g., updated via AI)
+  const wirLogSheetName = workbook.SheetNames.find((name) => {
+    const norm = name.trim().toLowerCase().replace(/[\s_-]+/g, '');
+    return (
+      name !== sheetName &&
+      (norm === 'wirlog' || norm === 'wirs' || norm === 'سجلwir' || norm === 'wirregister')
+    );
+  });
+
+  if (wirLogSheetName) {
+    const wirMatrix = getSheetRawMatrix(workbook, wirLogSheetName);
+    if (wirMatrix.length > 1) {
+      const wHeaders = wirMatrix[0].map((h) => normalizeHeader(String(h ?? '')));
+      const findWIdx = (patterns: string[]) =>
+        wHeaders.findIndex((h) => patterns.some((p) => h === p || (p.length >= 3 && h.includes(p))));
+
+      const wIdxWir = findWIdx(['wir number', 'wir no', 'wir', 'رقم wir']);
+      const wIdxCode = findWIdx(['tag code', 'tag', 'code', 'الكود', 'العنصر']);
+      const wIdxTest = findWIdx(['test name', 'test', 'الاختبار']);
+      const wIdxStatus = findWIdx(['status', 'الحالة']);
+      const wIdxReview = findWIdx(['review code', 'review', 'code review', 'كود المراجعة']);
+      const wIdxDate = findWIdx(['test date', 'date', 'التاريخ']);
+      const wIdxNote = findWIdx(['note', 'notes', 'remarks', 'ملاحظات', 'ملاحظة']);
+
+      for (let r = 1; r < wirMatrix.length; r++) {
+        const wRow = wirMatrix[r];
+        if (!wRow || wRow.every((c) => String(c ?? '').trim() === '')) continue;
+        const cell = (idx: number) => (idx >= 0 && idx < wRow.length ? String(wRow[idx] ?? '').trim() : '');
+
+        const wWir = cell(wIdxWir);
+        const wCode = cell(wIdxCode);
+        const wTest = cell(wIdxTest);
+        const wStatusRaw = cell(wIdxStatus);
+        const wReview = parseReviewCode(cell(wIdxReview));
+        const wDate = formatDateCell(cell(wIdxDate));
+        const wNote = cell(wIdxNote);
+
+        if (!wCode && !wWir) continue;
+
+        let targetTests: ComponentTest[] = [];
+        if (wCode) {
+          const comp = compByCode.get(wCode.toUpperCase());
+          if (comp) {
+            if (wTest) {
+              const matched = comp.tests.find(
+                (t) =>
+                  t.name.toLowerCase() === wTest.toLowerCase() ||
+                  t.name.toLowerCase().includes(wTest.toLowerCase())
+              );
+              if (matched) targetTests = [matched];
+            }
+            if (targetTests.length === 0 && wWir) {
+              targetTests = comp.tests.filter(
+                (t) => t.wirNumber.trim().toUpperCase() === wWir.toUpperCase()
+              );
+            }
+            if (targetTests.length === 0 && comp.tests.length > 0) {
+              targetTests = [comp.tests.find((t) => t.status !== 'passed') ?? comp.tests[0]];
+            }
+          }
+        } else if (wWir) {
+          for (const sys of nextProject.systems) {
+            for (const comp of sys.components) {
+              for (const t of comp.tests) {
+                if (t.wirNumber.trim().toUpperCase() === wWir.toUpperCase()) {
+                  targetTests.push(t);
+                }
+              }
+            }
+          }
+        }
+
+        for (const t of targetTests) {
+          const prevStatus = t.status;
+          let nextStatus = wStatusRaw ? parseStatusValue(wStatusRaw) : t.status;
+          if (!wStatusRaw && wReview) {
+            if (wReview === 'A' || wReview === 'B') nextStatus = 'passed';
+            else if (wReview === 'C') nextStatus = 'retest';
+            else if (wReview === 'D') nextStatus = 'failed';
+          }
+
+          const changed =
+            (wWir && wWir !== t.wirNumber) ||
+            (wReview && wReview !== t.reviewCode) ||
+            (wDate && wDate !== t.testDate) ||
+            (wNote && wNote !== t.note) ||
+            nextStatus !== prevStatus;
+
+          if (changed) {
+            if (wWir) t.wirNumber = wWir;
+            if (wReview) t.reviewCode = wReview;
+            if (wDate) t.testDate = wDate;
+            if (wNote) t.note = wNote;
+            t.status = nextStatus;
+            t.history.unshift({
+              id: generateId('hist'),
+              timestamp: new Date().toISOString(),
+              previousStatus: prevStatus,
+              newStatus: nextStatus,
+              wirNumber: t.wirNumber,
+              reviewCode: t.reviewCode,
+              testDate: t.testDate,
+              note: t.note,
+              summary: `مزامنة من شيت ${wirLogSheetName}: ${STATUS_LABEL_MAP[prevStatus]} ← ${STATUS_LABEL_MAP[nextStatus]}`,
+            });
+            updated += 1;
+          }
+        }
+      }
+    }
+  }
+
   nextProject.fileSync = {
     fileName: fileMeta.fileName,
     sheetName,
@@ -948,7 +1060,10 @@ function setCellPreserveStyle(sheet: XLSX.WorkSheet, rowIndex: number, colIndex:
 export function buildUpdatedWorkbookBuffer(
   originalBuffer: ArrayBuffer | null,
   project: Project,
-  options: { includeSummarySheet: boolean } = { includeSummarySheet: false }
+  options: { includeSummarySheet: boolean; includeWirLogSheet?: boolean } = {
+    includeSummarySheet: false,
+    includeWirLogSheet: false,
+  }
 ): ArrayBuffer {
   let workbook: XLSX.WorkBook;
   const targetSheetName = project.fileSync?.sheetName || 'Electrical_QAQC';
@@ -1192,6 +1307,67 @@ export function buildUpdatedWorkbookBuffer(
     }
   }
 
+  // Sync / Include structured WIR_Log sheet (ideal for AI-assisted WIR log updates)
+  const existingWirLogName = workbook.SheetNames.find((name) => {
+    const norm = name.trim().toLowerCase().replace(/[\s_-]+/g, '');
+    return norm === 'wirlog' || norm === 'wirs' || norm === 'سجلwir' || norm === 'wirregister';
+  });
+  if (options.includeWirLogSheet || existingWirLogName) {
+    const wirSheetName = existingWirLogName || 'WIR_Log';
+    const wirRows: string[][] = [
+      [
+        'WIR Number',
+        'System',
+        'Tag/Code',
+        'Component Name',
+        'Test Name',
+        'Status',
+        'Review Code',
+        'Test Date',
+        'Note',
+      ],
+    ];
+
+    for (const sys of project.systems) {
+      for (const comp of sys.components) {
+        for (const t of comp.tests) {
+          if (t.wirNumber.trim() || t.status !== 'not_started') {
+            wirRows.push([
+              t.wirNumber || '',
+              sys.code,
+              comp.code,
+              comp.name,
+              t.name,
+              formatStatusForExcel(t.status),
+              t.reviewCode || '',
+              t.testDate || '',
+              t.note || '',
+            ]);
+          }
+        }
+      }
+    }
+
+    const wirSheet = XLSX.utils.aoa_to_sheet(wirRows);
+    wirSheet['!cols'] = [
+      { wch: 16 },
+      { wch: 12 },
+      { wch: 16 },
+      { wch: 28 },
+      { wch: 20 },
+      { wch: 14 },
+      { wch: 13 },
+      { wch: 14 },
+      { wch: 32 },
+    ];
+
+    if (workbook.Sheets[wirSheetName]) {
+      workbook.Sheets[wirSheetName] = wirSheet;
+    } else {
+      XLSX.utils.book_append_sheet(workbook, wirSheet, wirSheetName);
+    }
+  }
+
   const out = XLSX.write(workbook, { bookType: 'xlsx', type: 'array', cellStyles: true });
   return out as ArrayBuffer;
 }
@@ -1199,7 +1375,7 @@ export function buildUpdatedWorkbookBuffer(
 /**
  * Generates the official example Excel workbook requested in the brief:
  * 2 systems (LCP & EVC), 1 panel, 5 cables, 3 devices, 1 loop, 1 bulk quantity,
- * cross-system dependency (EVC -> LCP), plus a preserved secondary sheet.
+ * cross-system dependency (EVC -> LCP), structured WIR_Log sheet, plus a preserved secondary sheet.
  */
 export function generateSampleWorkbookBuffer(): ArrayBuffer {
   const sample = createSampleProject();
@@ -1209,7 +1385,10 @@ export function generateSampleWorkbookBuffer(): ArrayBuffer {
       comp.dirty = true;
     }
   }
-  const baseBuffer = buildUpdatedWorkbookBuffer(null, sample, { includeSummarySheet: false });
+  const baseBuffer = buildUpdatedWorkbookBuffer(null, sample, {
+    includeSummarySheet: false,
+    includeWirLogSheet: true,
+  });
   const wb = XLSX.read(baseBuffer, { type: 'array', cellStyles: true });
 
   // Add a second untouched sheet to demonstrate non-destructive multi-sheet preservation

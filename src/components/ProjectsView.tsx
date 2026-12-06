@@ -80,6 +80,21 @@ export function ProjectsView({
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <button
             type="button"
+            onClick={() =>
+              onCreateProject({
+                name: 'برج المدار التجاري — أعمال الكهرباء',
+                code: 'MDR-EL-2026',
+                description: '',
+                loadDemo: true,
+              })
+            }
+            className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl bg-white border border-black/[0.08] text-sm font-medium text-[#1D1D1F] hover:bg-black/[0.03] transition-colors whitespace-nowrap"
+          >
+            <Layers className="w-4 h-4 text-[#0055D4]" />
+            <span>تحميل مشروع تجريبي</span>
+          </button>
+          <button
+            type="button"
             onClick={onDownloadSampleExcel}
             className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl bg-white border border-black/[0.08] text-sm font-medium text-[#1D1D1F] hover:bg-black/[0.03] transition-colors whitespace-nowrap"
           >
@@ -129,7 +144,7 @@ export function ProjectsView({
               }
               className="min-h-[44px] px-5 rounded-xl bg-white border border-black/[0.1] text-sm font-medium text-[#1D1D1F] hover:bg-black/[0.03] transition-colors"
             >
-              فتح المشروع النموذجي
+              تحميل مشروع تجريبي
             </button>
           </div>
         </div>
@@ -286,7 +301,7 @@ export function ProjectsView({
                   <div className="text-[11px] text-[#86868B] mt-2 tabular-nums">
                     {tpl.setup.types.length} أنواع عناصر ·{' '}
                     {Object.values(tpl.setup.testTemplates).reduce((acc, l) => acc + l.length, 0)}{' '}
-                    اختبار معرّف
+                    اختبار · آخر تحديث {(tpl.updatedAt || tpl.createdAt || '').slice(0, 10)}
                   </div>
                 </div>
                 <div className="flex items-center justify-between gap-2 pt-2 border-t border-black/[0.05]">

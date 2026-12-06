@@ -91,15 +91,15 @@ export function SystemsView({
   }, [project.systems.length, evaluation.totals, onGoToAttention, onGoToImport]);
 
   return (
-    <div className="space-y-6">
-      {/* Next Action Focal Hero Strip */}
-      <section className="bg-white rounded-2xl border border-black/[0.07] p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-        <div className="space-y-1.5 min-w-0">
-          <div className="text-xs font-semibold text-[#0055D4]">الخطوة التالية الموصى بها</div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#1D1D1F]">
+    <div className="space-y-7">
+      {/* Apple Editorial Hero directly on canvas */}
+      <section className="pt-1 flex flex-col lg:flex-row lg:items-end justify-between gap-5">
+        <div className="space-y-1.5 min-w-0 max-w-2xl">
+          <div className="text-xs font-medium text-[#6E6E73]">الأنظمة وشجرة الاختبارات</div>
+          <h1 className="text-[26px] sm:text-[32px] font-semibold tracking-[-0.025em] text-[#1D1D1F] leading-[1.2]">
             {nextActionMessage.headline}
           </h1>
-          <p className="text-sm text-[#6E6E73] leading-relaxed max-w-2xl">
+          <p className="text-sm text-[#6E6E73] leading-relaxed">
             {nextActionMessage.detail}
           </p>
         </div>
@@ -108,7 +108,7 @@ export function SystemsView({
           <button
             type="button"
             onClick={nextActionMessage.onClick}
-            className="inline-flex items-center justify-center gap-2 min-h-[46px] px-5 rounded-xl bg-[#0055D4] text-white text-sm font-semibold hover:bg-[#0044AD] active:scale-[0.98] transition-all whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-2 min-h-[46px] px-5 rounded-full bg-[#0066CC] text-white text-sm font-medium hover:bg-[#0055B3] active:scale-[0.98] transition-all whitespace-nowrap shadow-[0_2px_10px_-2px_rgba(0,102,204,0.45)]"
           >
             <span>{nextActionMessage.ctaLabel}</span>
             <ArrowLeft className="w-4 h-4" />
@@ -116,67 +116,67 @@ export function SystemsView({
         </div>
       </section>
 
-      {/* Clean Project Overview KPI Row (No card-in-card clutter) */}
+      {/* Clean Project Overview KPI Row */}
       {project.systems.length > 0 && (
-        <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-          <div className="bg-white rounded-2xl border border-black/[0.07] p-4 flex items-center justify-between gap-3">
+        <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="ada-surface p-5 flex items-center justify-between gap-3">
             <div>
-              <div className="text-xs text-[#6E6E73]">الإنجاز الكلي</div>
-              <div className="text-2xl font-bold text-[#1D1D1F] tabular-nums mt-0.5">
+              <div className="text-xs font-medium text-[#6E6E73]">الإنجاز الكلي</div>
+              <div className="text-[28px] font-semibold tracking-[-0.03em] text-[#1D1D1F] tabular-nums mt-1 leading-none">
                 {evaluation.totals.overallPercent}%
               </div>
-              <div className="text-[11px] text-[#86868B] tabular-nums">
+              <div className="text-[11px] text-[#86868B] tabular-nums mt-1.5">
                 {evaluation.totals.passedRequiredTests} من {evaluation.totals.totalRequiredTests} اختبار
               </div>
             </div>
-            <ProgressRing percent={evaluation.totals.overallPercent} size={46} />
+            <ProgressRing percent={evaluation.totals.overallPercent} size={50} strokeWidth={4} />
           </div>
 
           <button
             type="button"
             onClick={() => onGoToAttention('ready')}
-            className="bg-white rounded-2xl border border-black/[0.07] p-4 text-right hover:border-[#0055D4]/30 transition-colors"
+            className="ada-surface-interactive p-5 text-right"
           >
-            <div className="text-xs text-[#6E6E73]">جاهز للدعوة (WIR)</div>
-            <div className="text-2xl font-bold text-[#0055D4] tabular-nums mt-0.5">
+            <div className="text-xs font-medium text-[#6E6E73]">جاهز للدعوة (WIR)</div>
+            <div className="text-[28px] font-semibold tracking-[-0.03em] text-[#0066CC] tabular-nums mt-1 leading-none">
               {evaluation.totals.readyToInviteCount}
             </div>
-            <div className="text-[11px] text-[#6E6E73]">متطلباته مكتملة ✓</div>
+            <div className="text-[11px] text-[#6E6E73] mt-1.5">متطلباته مكتملة ✓</div>
           </button>
 
           <button
             type="button"
             onClick={() => onGoToAttention('failed')}
-            className="bg-white rounded-2xl border border-black/[0.07] p-4 text-right hover:border-[#C81E1E]/30 transition-colors"
+            className="ada-surface-interactive p-5 text-right"
           >
-            <div className="text-xs text-[#6E6E73]">تحتاج انتباه</div>
+            <div className="text-xs font-medium text-[#6E6E73]">تحتاج انتباه</div>
             <div
-              className={`text-2xl font-bold tabular-nums mt-0.5 ${
-                evaluation.totals.attentionCount > 0 ? 'text-[#C81E1E]' : 'text-[#15803D]'
+              className={`text-[28px] font-semibold tracking-[-0.03em] tabular-nums mt-1 leading-none ${
+                evaluation.totals.attentionCount > 0 ? 'text-[#D70015]' : 'text-[#15803D]'
               }`}
             >
               {evaluation.totals.attentionCount}
             </div>
-            <div className="text-[11px] text-[#6E6E73]">راسب / إعادة فحص / C-D</div>
+            <div className="text-[11px] text-[#6E6E73] mt-1.5">راسب / إعادة فحص / C-D</div>
           </button>
 
           <button
             type="button"
             onClick={() => onGoToAttention('blocked')}
-            className="bg-white rounded-2xl border border-black/[0.07] p-4 text-right hover:border-[#B45309]/30 transition-colors"
+            className="ada-surface-interactive p-5 text-right"
           >
-            <div className="text-xs text-[#6E6E73]">محجوب بارتباط 🔒</div>
-            <div className="text-2xl font-bold text-[#B45309] tabular-nums mt-0.5">
+            <div className="text-xs font-medium text-[#6E6E73]">محجوب بارتباط</div>
+            <div className="text-[28px] font-semibold tracking-[-0.03em] text-[#B45309] tabular-nums mt-1 leading-none">
               {evaluation.blockedItems.length}
             </div>
-            <div className="text-[11px] text-[#6E6E73]">
+            <div className="text-[11px] text-[#6E6E73] mt-1.5">
               {evaluation.totals.blockedSystemsCount} أنظمة محجوبة
             </div>
           </button>
         </section>
       )}
 
-      {/* Search & Segmented Filters */}
+      {/* Search & Apple Segmented Filters */}
       {project.systems.length > 0 && (
         <section className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="relative flex-1 max-w-md">
@@ -186,11 +186,11 @@ export function SystemsView({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="ابحث بالنظام، كود اللوحة، الكيبل، أو الموقع..."
-              className="w-full min-h-[44px] pr-10 pl-4 rounded-xl bg-white border border-black/[0.08] text-sm text-[#1D1D1F] placeholder:text-[#86868B] focus:border-[#0055D4]"
+              className="w-full min-h-[44px] pr-10 pl-4 rounded-2xl bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03),inset_0_0_0_1px_rgba(0,0,0,0.07)] text-sm text-[#1D1D1F] placeholder:text-[#86868B]"
             />
           </div>
 
-          <div className="flex items-center gap-1 p-1 bg-black/[0.04] rounded-xl overflow-x-auto">
+          <div className="ada-segmented flex items-center gap-0.5 overflow-x-auto">
             {(
               [
                 { key: 'all', label: 'الكل' },
@@ -204,9 +204,9 @@ export function SystemsView({
                 key={tab.key}
                 type="button"
                 onClick={() => setFilter(tab.key)}
-                className={`min-h-[38px] px-3.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
+                className={`min-h-[38px] px-3.5 rounded-[11px] text-xs font-medium transition-all whitespace-nowrap shrink-0 ${
                   filter === tab.key
-                    ? 'bg-white text-[#1D1D1F] shadow-xs'
+                    ? 'ada-segmented-active font-semibold'
                     : 'text-[#6E6E73] hover:text-[#1D1D1F]'
                 }`}
               >
@@ -219,10 +219,10 @@ export function SystemsView({
 
       {/* Systems List */}
       {project.systems.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-black/[0.07] p-10 text-center space-y-4">
+        <div className="ada-surface p-12 text-center space-y-4">
           <FileSpreadsheet className="w-8 h-8 text-[#86868B] mx-auto" />
           <div className="space-y-1">
-            <h2 className="text-base font-bold text-[#1D1D1F]">لا توجد أنظمة في هذا المشروع بعد</h2>
+            <h2 className="text-base font-semibold text-[#1D1D1F]">لا توجد أنظمة في هذا المشروع بعد</h2>
             <p className="text-xs text-[#6E6E73] max-w-md mx-auto">
               اربط ملف الإكسل أو استورده الآن لتحويل الصفوف فوراً إلى شجرة أنظمة واختبارات ذكية.
             </p>
@@ -230,13 +230,13 @@ export function SystemsView({
           <button
             type="button"
             onClick={onGoToImport}
-            className="min-h-[44px] px-5 rounded-xl bg-[#0055D4] text-white text-sm font-semibold hover:bg-[#0044AD]"
+            className="min-h-[44px] px-6 rounded-full bg-[#0066CC] text-white text-sm font-medium hover:bg-[#0055B3]"
           >
             استيراد من الإكسل
           </button>
         </div>
       ) : filteredSystems.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-black/[0.07] p-8 text-center text-sm text-[#6E6E73]">
+        <div className="ada-surface p-8 text-center text-sm text-[#6E6E73]">
           لا توجد أنظمة مطابقة للبحث أو الفلتر المحدد.
         </div>
       ) : (
@@ -248,7 +248,7 @@ export function SystemsView({
                 key={sys.id}
                 type="button"
                 onClick={() => onOpenSystem(sys.id)}
-                className="bg-white rounded-2xl border border-black/[0.07] hover:border-black/[0.18] p-5 sm:p-6 text-right transition-all flex flex-col justify-between gap-4 group"
+                className="ada-surface-interactive p-6 text-right flex flex-col justify-between gap-4 group"
               >
                 <div className="flex items-start justify-between gap-4 w-full">
                   <div className="min-w-0 flex-1">

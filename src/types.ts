@@ -207,6 +207,7 @@ export interface ProjectTemplate {
   name: string;
   description: string;
   createdAt: string;
+  updatedAt: string;
   setup: ProjectSetup;
 }
 

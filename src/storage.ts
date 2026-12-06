@@ -169,11 +169,22 @@ export async function deleteProject(projectId: string): Promise<void> {
 
 export async function loadTemplates(): Promise<ProjectTemplate[]> {
   const templates = await idbGetAll<ProjectTemplate>(STORES.TEMPLATES);
-  return templates.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  return templates
+    .map((t) => ({
+      ...t,
+      updatedAt: t.updatedAt || t.createdAt || new Date().toISOString(),
+    }))
+    .sort((a, b) => (b.updatedAt || b.createdAt || '').localeCompare(a.updatedAt || a.createdAt || ''));
 }
 
 export async function saveTemplate(template: ProjectTemplate): Promise<void> {
-  await idbPut(STORES.TEMPLATES, template as unknown as Record<string, unknown>, template.id);
+  const now = new Date().toISOString();
+  const updated: ProjectTemplate = {
+    ...template,
+    createdAt: template.createdAt || now,
+    updatedAt: now,
+  };
+  await idbPut(STORES.TEMPLATES, updated as unknown as Record<string, unknown>, updated.id);
 }
 
 export async function deleteTemplate(templateId: string): Promise<void> {
