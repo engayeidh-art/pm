@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   Calendar,
-  Cloud,
+  ClipboardCheck,
   Download,
   FileSpreadsheet,
   FolderKanban,
@@ -20,6 +20,7 @@ import * as XLSX from 'xlsx';
 import {
   AppScreen,
   ComponentItem,
+  DependencyRule,
   ExcelColumnMapping,
   Project,
   ProjectTemplate,
@@ -37,7 +38,6 @@ import {
   deleteProject,
   deleteTemplate,
   getActiveProjectId,
-  getPendingCloudSync,
   loadFileHandle,
   loadOriginalWorkbook,
   loadProjects,
@@ -47,15 +47,18 @@ import {
   saveProject,
   saveTemplate,
   setActiveProjectId,
-  setPendingCloudSync,
   StoredFileHandleRecord,
-  syncWithApiSync,
 } from './storage';
-import { evaluateProject } from './engine/dependencies';
-import { migrateProjectStatuses } from './engine/migration';
-import { evaluateProjectSchedule } from './engine/schedule';
+import { evaluateProject, wouldCreateCycle } from './engine/dependencies';
 import {
-  buildDailyReportWorkbookBuffer,
+  cascadeTestDateChange,
+  evaluateProjectSchedule,
+  extractWirRegister,
+  StageSegmentBar,
+} from './engine/schedule';
+import { migrateProjectSafely } from './engine/migration';
+import { WirLogUpdateAction } from './engine/wirPaste';
+import {
   buildUpdatedWorkbookBuffer,
   computeExternalDiff,
   ExternalDiffSummary,
@@ -73,8 +76,9 @@ import {
   writeBufferToHandle,
 } from './engine/fileSync';
 import { SyncIndicator } from './components/SyncIndicator';
-import { TodayView } from './components/TodayView';
+import { ControlRoomView } from './components/ControlRoomView';
 import { ScheduleView } from './components/ScheduleView';
+import { WirRegisterView } from './components/WirRegisterView';
 import { ProjectsView } from './components/ProjectsView';
 import { ProjectSetupView } from './components/ProjectSetupView';
 import { ImportView } from './components/ImportView';
@@ -83,7 +87,6 @@ import { SystemTreeView } from './components/SystemTreeView';
 import { AttentionTab, AttentionView } from './components/AttentionView';
 import { ExportView } from './components/ExportView';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
-import { ModalPortal } from './components/ModalPortal';
 
 export default function App() {
   const [booting, setBooting] = useState(true);
@@ -93,20 +96,13 @@ export default function App() {
   const [screen, setScreen] = useState<AppScreen>('control');
   const [showMobileMenu, setShowMobileMenu] = useState(false);
 
-  // Navigation context for Tree, Schedule, Attention, and Global Search
+  // Navigation context for Tree, Schedule, Attention, WIR Batch Modal, and Global Search
   const [selectedSystemId, setSelectedSystemId] = useState<string | null>(null);
   const [highlightedSystemId, setHighlightedSystemId] = useState<string | null>(null);
   const [highlightedComponentId, setHighlightedComponentId] = useState<string | null>(null);
-  const [highlightedTestId, setHighlightedTestId] = useState<string | null>(null);
-  const [returnContext, setReturnContext] = useState<{ screen: AppScreen; label: string } | null>(null);
-  const [undoBulkSnapshot, setUndoBulkSnapshot] = useState<Project | null>(null);
   const [attentionInitialTab, setAttentionInitialTab] = useState<AttentionTab>('failed');
+  const [openWirBatchOnEnter, setOpenWirBatchOnEnter] = useState(false);
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
-
-  // /api/sync state
-  const [pendingCloudSync, setPendingCloudSyncState] = useState(false);
-  const [cloudSyncing, setCloudSyncing] = useState(false);
-  const [cloudStatusMsg, setCloudStatusMsg] = useState<string | null>(null);
 
   // Direct Excel File Sync state
   const [linkedHandleRecord, setLinkedHandleRecord] = useState<StoredFileHandleRecord | null>(null);
@@ -137,6 +133,11 @@ export default function App() {
 
   const scheduleEval = useMemo(
     () => (activeProject && evaluation ? evaluateProjectSchedule(activeProject, evaluation) : null),
+    [activeProject, evaluation]
+  );
+
+  const wirRegister = useMemo(
+    () => (activeProject && evaluation ? extractWirRegister(activeProject, evaluation) : null),
     [activeProject, evaluation]
   );
 
@@ -176,23 +177,9 @@ export default function App() {
         let loadedProjects = await loadProjects();
         const loadedTemplates = await loadTemplates();
         const savedActiveId = await getActiveProjectId();
-        const pendingSync = await getPendingCloudSync();
-        if (mounted) setPendingCloudSyncState(pendingSync);
 
-        // Migrate legacy statuses idempotently & ensure plannedStart/plannedFinish mapping keys
-        loadedProjects = loadedProjects.map((p) =>
-          migrateProjectStatuses({
-            ...p,
-            setup: {
-              ...p.setup,
-              mapping: {
-                ...p.setup.mapping,
-                plannedStart: p.setup.mapping.plannedStart || 'Planned Start',
-                plannedFinish: p.setup.mapping.plannedFinish || 'Planned Finish',
-              },
-            },
-          })
-        );
+        // Safe, idempotent, zero-loss migration for older saved projects (e.g., ELEC-V2)
+        loadedProjects = loadedProjects.map((p) => migrateProjectSafely(p));
 
         if (!mounted) return;
         setProjects(loadedProjects);
@@ -383,6 +370,7 @@ export default function App() {
   // --- Central Project Updater ---
   const handleUpdateProject = useCallback(
     (updater: (prev: Project) => Project, triggerExcelSync = true) => {
+      let didUpdate = false;
       setProjects((prevList) => {
         const current = prevList.find((p) => p.id === activeProjectId);
         if (!current) return prevList;
@@ -395,14 +383,13 @@ export default function App() {
             : nextRaw.pendingChangesCount,
         };
         activeProjectRef.current = next;
+        didUpdate = true;
         void saveProject(next);
-        setPendingCloudSyncState(true);
-        void setPendingCloudSync(true);
-        if (triggerExcelSync) {
-          scheduleAutoSaveToDisk();
-        }
         return prevList.map((p) => (p.id === next.id ? next : p));
       });
+      if (triggerExcelSync && (didUpdate || activeProjectRef.current)) {
+        scheduleAutoSaveToDisk();
+      }
     },
     [activeProjectId, scheduleAutoSaveToDisk]
   );
@@ -515,6 +502,7 @@ export default function App() {
     buffer: ArrayBuffer;
     sheetName: string;
     mapping: ExcelColumnMapping;
+    typeOverrides?: Record<string, string>;
     fileName: string;
     lastModified: number;
     mode: 'fs_api' | 'manual_upload';
@@ -523,7 +511,7 @@ export default function App() {
   }) => {
     if (!activeProject) return;
 
-    const { project: merged } = mergeImportIntoProject(
+    const { project: mergedRaw } = mergeImportIntoProject(
       activeProject,
       payload.workbook,
       payload.sheetName,
@@ -532,8 +520,10 @@ export default function App() {
         fileName: payload.fileName,
         lastModified: payload.lastModified,
         mode: payload.mode,
-      }
+      },
+      payload.typeOverrides
     );
+    const merged = migrateProjectSafely(mergedRaw);
 
     await saveOriginalWorkbook({
       projectId: merged.id,
@@ -608,8 +598,6 @@ export default function App() {
       reviewCode: ReviewCode;
       testDate: string;
       note: string;
-      reading?: string;
-      readingUnit?: string;
     }
   ) => {
     handleUpdateProject((prev) => ({
@@ -631,15 +619,13 @@ export default function App() {
                         const summary = statusChanged
                           ? `تغيير الحالة: ${STATUS_LABEL_MAP[t.status]} ← ${STATUS_LABEL_MAP[patch.status]}`
                           : 'تحديث بيانات الاختبار (WIR / ملاحظات)';
-                        const now = new Date().toISOString();
                         return {
                           ...t,
                           ...patch,
-                          updatedAt: now,
                           history: [
                             {
                               id: generateId('hist'),
-                              timestamp: now,
+                              timestamp: new Date().toISOString(),
                               previousStatus: t.status,
                               newStatus: patch.status,
                               wirNumber: patch.wirNumber,
@@ -694,81 +680,172 @@ export default function App() {
     }));
   };
 
-  const handleClearScheduleDates = (systemId?: string) => {
+  const handleUpdateStageDates = (
+    systemId: string,
+    componentId: string,
+    testId: string,
+    newStart: string,
+    newFinish: string
+  ) => {
+    handleUpdateProject((prev) =>
+      cascadeTestDateChange(prev, systemId, componentId, testId, newStart, newFinish)
+    );
+  };
+
+  const handleCreateStageLink = (
+    predecessor: StageSegmentBar,
+    successor: StageSegmentBar
+  ): { ok: boolean; error?: string } => {
+    if (!activeProject) return { ok: false, error: 'لا يوجد مشروع نشط.' };
+    if (predecessor.testId === successor.testId) {
+      return { ok: false, error: 'لا يمكن ربط المرحلة بنفسها.' };
+    }
+    const alreadyExists = activeProject.dependencies.some(
+      (d) =>
+        d.from.kind === 'test' &&
+        d.to.kind === 'test' &&
+        d.from.testId === successor.testId &&
+        d.to.testId === predecessor.testId
+    );
+    if (alreadyExists) {
+      return { ok: false, error: 'هذا الرابط (Finish-to-Start) موجود بالفعل.' };
+    }
+
+    const predComp = activeProject.systems
+      .flatMap((s) => s.components)
+      .find((c) => c.id === predecessor.componentId);
+    const succComp = activeProject.systems
+      .flatMap((s) => s.components)
+      .find((c) => c.id === successor.componentId);
+
+    const rule: DependencyRule = {
+      id: generateId('dep_fs'),
+      from: {
+        kind: 'test',
+        systemId: successor.systemId,
+        componentId: successor.componentId,
+        testId: successor.testId,
+        testTemplateId: successor.templateId,
+        label: `${succComp?.code ?? ''} — ${successor.name}`,
+      },
+      to: {
+        kind: 'test',
+        systemId: predecessor.systemId,
+        componentId: predecessor.componentId,
+        testId: predecessor.testId,
+        testTemplateId: predecessor.templateId,
+        label: `${predComp?.code ?? ''} — ${predecessor.name}`,
+      },
+      kind: 'blocking',
+      note: `${predComp?.code ?? ''} (${predecessor.name}) ← ${succComp?.code ?? ''} (${successor.name})`,
+      source: 'manual',
+    };
+
+    const cycle = wouldCreateCycle(activeProject, rule);
+    if (cycle.hasCycle) {
+      return {
+        ok: false,
+        error: 'تم رفض الربط لأنه ينشئ حلقة دائرية (Cycle) بين المراحل.',
+      };
+    }
+
+    handleUpdateProject((prev) => {
+      const withRule: Project = {
+        ...prev,
+        dependencies: [...prev.dependencies, rule],
+      };
+      return cascadeTestDateChange(
+        withRule,
+        predecessor.systemId,
+        predecessor.componentId,
+        predecessor.testId,
+        predecessor.start,
+        predecessor.finish
+      );
+    });
+    return { ok: true };
+  };
+
+  const handleRemoveStageLink = (ruleId: string) => {
     handleUpdateProject((prev) => ({
       ...prev,
-      systems: prev.systems.map((sys) => {
-        if (systemId && sys.id !== systemId) return sys;
-        return {
-          ...sys,
-          plannedStart: '',
-          plannedFinish: '',
-          components: sys.components.map((comp) => ({
+      dependencies: prev.dependencies.filter((d) => d.id !== ruleId),
+    }));
+  };
+
+  const handleBatchIssueWir = (
+    targets: { systemId: string; componentId: string; testId: string }[],
+    wirNumber: string,
+    testDate: string,
+    note: string
+  ) => {
+    const targetKeySet = new Set(targets.map((t) => `${t.systemId}:${t.componentId}:${t.testId}`));
+    const now = new Date().toISOString();
+
+    handleUpdateProject((prev) => ({
+      ...prev,
+      systems: prev.systems.map((sys) => ({
+        ...sys,
+        components: sys.components.map((comp) => {
+          const hasAny = comp.tests.some((t) =>
+            targetKeySet.has(`${sys.id}:${comp.id}:${t.id}`)
+          );
+          if (!hasAny) return comp;
+          return {
             ...comp,
-            plannedStart: '',
-            plannedFinish: '',
             dirty: true,
-          })),
-        };
-      }),
+            tests: comp.tests.map((t) => {
+              if (!targetKeySet.has(`${sys.id}:${comp.id}:${t.id}`)) return t;
+              return {
+                ...t,
+                status: 'invited',
+                wirNumber,
+                testDate: testDate || t.testDate,
+                note: note || t.note,
+                history: [
+                  {
+                    id: generateId('hist'),
+                    timestamp: now,
+                    previousStatus: t.status,
+                    newStatus: 'invited',
+                    wirNumber,
+                    testDate,
+                    note,
+                    summary: `إصدار دعوة فحص ${wirNumber} (تمت الدعوة)`,
+                  },
+                  ...t.history,
+                ],
+              };
+            }),
+          };
+        }),
+      })),
     }));
   };
 
-  const handleBulkUpdateScheduleDates = (
-    updates: {
-      kind: 'system' | 'component';
-      systemId: string;
-      componentId?: string;
-      plannedStart: string;
-      plannedFinish: string;
-    }[]
+  const handleUpdateWirReply = (
+    systemId: string,
+    componentId: string,
+    testId: string,
+    reviewCode: ReviewCode,
+    status: TestStatus
   ) => {
+    const sys = activeProject?.systems.find((s) => s.id === systemId);
+    const comp = sys?.components.find((c) => c.id === componentId);
+    const test = comp?.tests.find((t) => t.id === testId);
+    if (!test) return;
+
+    handleUpdateTest(systemId, componentId, testId, {
+      status,
+      wirNumber: test.wirNumber,
+      reviewCode,
+      testDate: test.testDate || new Date().toISOString().slice(0, 10),
+      note: test.note,
+    });
+  };
+
+  const handleBatchApplyWirLogUpdates = (updates: WirLogUpdateAction[]) => {
     if (updates.length === 0) return;
-    const sysMap = new Map(
-      updates.filter((u) => u.kind === 'system').map((u) => [u.systemId, u])
-    );
-    const compMap = new Map(
-      updates
-        .filter((u) => u.kind === 'component' && u.componentId)
-        .map((u) => [u.componentId!, u])
-    );
-
-    handleUpdateProject((prev) => ({
-      ...prev,
-      systems: prev.systems.map((sys) => {
-        const sUpd = sysMap.get(sys.id);
-        return {
-          ...sys,
-          ...(sUpd
-            ? { plannedStart: sUpd.plannedStart, plannedFinish: sUpd.plannedFinish }
-            : {}),
-          components: sys.components.map((comp) => {
-            const cUpd = compMap.get(comp.id);
-            if (!cUpd) return comp;
-            return {
-              ...comp,
-              plannedStart: cUpd.plannedStart,
-              plannedFinish: cUpd.plannedFinish,
-              dirty: true,
-            };
-          }),
-        };
-      }),
-    }));
-  };
-
-  const handleBulkUpdateTests = (
-    updates: {
-      systemId: string;
-      componentId: string;
-      testId: string;
-      status: TestStatus;
-      testDate?: string;
-      note?: string;
-    }[]
-  ) => {
-    if (updates.length === 0 || !activeProject) return;
-    setUndoBulkSnapshot(structuredClone(activeProject));
     const byTestId = new Map(updates.map((u) => [u.testId, u]));
     const now = new Date().toISOString();
 
@@ -789,18 +866,21 @@ export default function App() {
               return {
                 ...t,
                 status: upd.status,
-                testDate: upd.testDate ?? t.testDate,
-                note: upd.note !== undefined ? upd.note : t.note,
-                updatedAt: now,
+                wirNumber: upd.wirNumber || t.wirNumber,
+                reviewCode: upd.reviewCode || t.reviewCode,
+                testDate: upd.testDate || t.testDate,
+                note: upd.note || t.note,
                 history: [
                   {
                     id: generateId('hist'),
                     timestamp: now,
                     previousStatus: prevStatus,
                     newStatus: upd.status,
-                    testDate: upd.testDate ?? t.testDate,
-                    note: upd.note ?? t.note,
-                    summary: `تحديث جماعي: ${STATUS_LABEL_MAP[prevStatus]} ← ${STATUS_LABEL_MAP[upd.status]}`,
+                    wirNumber: upd.wirNumber || t.wirNumber,
+                    reviewCode: upd.reviewCode || t.reviewCode,
+                    testDate: upd.testDate || t.testDate,
+                    note: upd.note || t.note,
+                    summary: `تحديث سريع من سجل WIR: ${STATUS_LABEL_MAP[prevStatus]} ← ${STATUS_LABEL_MAP[upd.status]}`,
                   },
                   ...t.history,
                 ],
@@ -810,33 +890,6 @@ export default function App() {
         }),
       })),
     }));
-  };
-
-  const handleUndoBulk = () => {
-    if (!undoBulkSnapshot) return;
-    const restored = undoBulkSnapshot;
-    setUndoBulkSnapshot(null);
-    handleUpdateProject(() => restored);
-  };
-
-  const handleRunCloudSync = async () => {
-    setCloudSyncing(true);
-    setCloudStatusMsg(null);
-    try {
-      const res = await syncWithApiSync(projects);
-      if (!res) return;
-      setProjects(res.projects);
-      setPendingCloudSyncState(false);
-      if (!activeProjectId && res.projects[0]) {
-        setActiveProjId(res.projects[0].id);
-        await setActiveProjectId(res.projects[0].id);
-      }
-      setCloudStatusMsg(`تمت المزامنة (${res.syncedAt.slice(11, 19)})`);
-    } catch (err) {
-      setCloudStatusMsg(err instanceof Error ? err.message : 'تعذرت المزامنة');
-    } finally {
-      setCloudSyncing(false);
-    }
   };
 
   const handleUpdateBulkQty = (
@@ -917,13 +970,6 @@ export default function App() {
     }
   };
 
-  const handleDownloadDailyReport = async () => {
-    if (!activeProject || !evaluation) return;
-    const today = new Date().toISOString().slice(0, 10);
-    const buffer = buildDailyReportWorkbookBuffer(activeProject, evaluation, today);
-    await shareOrDownloadWorkbook(buffer, `${activeProject.code}_Daily_${today}.xlsx`);
-  };
-
   const handleDownloadSampleExcel = () => {
     const buf = generateSampleWorkbookBuffer();
     downloadWorkbookBuffer(buf, 'sample-electrical-qaqc.xlsx');
@@ -945,33 +991,24 @@ export default function App() {
     setScreen('export');
   };
 
-  const SCREEN_LABELS: Partial<Record<AppScreen, string>> = {
-    control: 'اليوم',
-    schedule: 'الجدول الزمني',
-    attention: 'المتابعة والأولويات',
-    systems: 'الأنظمة',
-  };
-
-  const handleJumpToTarget = (
-    systemId: string,
-    componentId?: string,
-    testId?: string
-  ) => {
-    if (screen !== 'tree') {
-      const label = SCREEN_LABELS[screen];
-      setReturnContext(label ? { screen, label } : null);
-    }
+  const handleJumpToTarget = (systemId: string, componentId?: string) => {
     setSelectedSystemId(systemId);
     setHighlightedSystemId(systemId);
     setHighlightedComponentId(componentId ?? null);
-    setHighlightedTestId(testId ?? null);
     setScreen('tree');
+    if (componentId) {
+      window.setTimeout(() => setHighlightedComponentId(null), 3500);
+    }
   };
 
   const handleJumpToSchedule = (systemId: string, componentId?: string) => {
     setHighlightedSystemId(systemId);
     setHighlightedComponentId(componentId ?? null);
     setScreen('schedule');
+    window.setTimeout(() => {
+      setHighlightedSystemId(null);
+      setHighlightedComponentId(null);
+    }, 4500);
   };
 
   const selectedSystem = useMemo(() => {
@@ -994,48 +1031,77 @@ export default function App() {
   }[] = [
     {
       key: 'control',
-      label: 'اليوم',
-      mobileLabel: 'اليوم',
+      label: 'غرفة التحكم',
+      mobileLabel: 'التحكم',
       icon: <Gauge className="w-5 h-5" />,
-      badge: evaluation ? evaluation.totals.attentionCount : 0,
-      badgeTone: 'red',
-      disabled: !activeProject,
-    },
-    {
-      key: 'systems',
-      label: 'الأنظمة',
-      mobileLabel: 'الأنظمة',
-      icon: <Layers className="w-5 h-5" />,
       disabled: !activeProject,
     },
     {
       key: 'schedule',
       label: 'الجدول الزمني',
-      mobileLabel: 'الجدول الزمني',
+      mobileLabel: 'الجدول',
       icon: <Calendar className="w-5 h-5" />,
       badge: scheduleEval?.overdueCount || 0,
       badgeTone: 'red',
       disabled: !activeProject,
     },
     {
-      key: 'import',
-      label: 'الملف',
-      mobileLabel: 'الملف',
-      icon: <FileSpreadsheet className="w-5 h-5" />,
-      badge: activeProject?.pendingChangesCount || 0,
+      key: 'wir',
+      label: 'سجل WIR',
+      mobileLabel: 'WIR',
+      icon: <ClipboardCheck className="w-5 h-5" />,
+      badge: wirRegister?.totals.totalPackages || 0,
       badgeTone: 'blue',
       disabled: !activeProject,
     },
     {
+      key: 'systems',
+      label: 'الأنظمة والشجرة',
+      mobileLabel: 'الأنظمة',
+      icon: <Layers className="w-5 h-5" />,
+      disabled: !activeProject,
+    },
+    {
+      key: 'attention',
+      label: 'تحتاج انتباه',
+      mobileLabel: 'انتباه',
+      icon: <AlertTriangle className="w-5 h-5" />,
+      badge: evaluation ? evaluation.totals.attentionCount : 0,
+      badgeTone: 'red',
+      disabled: !activeProject,
+    },
+    {
+      key: 'import',
+      label: 'استيراد وربط الإكسل',
+      mobileLabel: 'الإكسل',
+      icon: <FileSpreadsheet className="w-5 h-5" />,
+      disabled: !activeProject,
+    },
+    {
       key: 'setup',
-      label: 'الإعدادات',
-      mobileLabel: 'الإعدادات',
+      label: 'إعداد المشروع',
+      mobileLabel: 'الإعداد',
       icon: <SlidersHorizontal className="w-5 h-5" />,
+      disabled: !activeProject,
+    },
+    {
+      key: 'export',
+      label: 'التصدير والمزامنة',
+      mobileLabel: 'التصدير',
+      icon: <Download className="w-5 h-5" />,
+      disabled: !activeProject,
+    },
+    {
+      key: 'projects',
+      label: 'المشاريع',
+      mobileLabel: 'المشاريع',
+      icon: <FolderKanban className="w-5 h-5" />,
     },
   ];
 
-  const mobilePrimaryTabs = navItems;
-  const mobileDrawerItems: typeof navItems = [];
+  // Primary 4 mobile bottom tabs + 5th "المزيد" drawer for secondary screens
+  const mobilePrimaryTabs = [navItems[0], navItems[1], navItems[2], navItems[3]];
+  const mobileDrawerItems = [navItems[4], navItems[5], navItems[6], navItems[7], navItems[8]];
 
   if (booting) {
     return (
@@ -1087,7 +1153,7 @@ export default function App() {
                 >
                   <span className="flex items-center gap-2 truncate">
                     <Search className="w-3.5 h-3.5 text-[#0066CC] shrink-0" />
-                    <span className="truncate font-medium text-[#1D1D1F]">بحث عن معلومة أو جهاز...</span>
+                    <span className="truncate font-medium text-[#1D1D1F]">بحث عن جهاز أو WIR...</span>
                   </span>
                   <kbd className="font-mono text-[10px] text-[#86868B] shrink-0">⌘K</kbd>
                 </button>
@@ -1098,10 +1164,7 @@ export default function App() {
           <nav className="space-y-1">
             {navItems.map((item) => {
               const active =
-                screen === item.key ||
-                (screen === 'tree' && item.key === 'systems') ||
-                (screen === 'export' && item.key === 'import') ||
-                (screen === 'projects' && item.key === 'setup');
+                screen === item.key || (screen === 'tree' && item.key === 'systems');
               return (
                 <button
                   key={item.key}
@@ -1109,10 +1172,6 @@ export default function App() {
                   disabled={item.disabled}
                   onClick={() => {
                     if (item.key === 'systems') setSelectedSystemId(null);
-                    if (item.key === 'setup' && !activeProject) {
-                      setScreen('projects');
-                      return;
-                    }
                     setScreen(item.key);
                   }}
                   className={`w-full flex items-center justify-between gap-3 min-h-[42px] px-3 rounded-xl text-[13.5px] transition-all disabled:opacity-35 ${
@@ -1150,33 +1209,6 @@ export default function App() {
               pendingCount={activeProject.pendingChangesCount}
               onAction={handleSyncIndicatorClick}
             />
-          )}
-          <button
-            type="button"
-            disabled={cloudSyncing}
-            onClick={() => void handleRunCloudSync()}
-            className={`w-full flex items-center justify-between gap-2 min-h-[42px] px-3 rounded-xl text-[13px] font-medium transition-colors ${
-              pendingCloudSync
-                ? 'bg-[#B45309]/[0.1] text-[#92400E] hover:bg-[#B45309]/[0.16]'
-                : 'text-[#1D1D1F] hover:bg-black/[0.04]'
-            }`}
-          >
-            <span className="flex items-center gap-2.5 truncate">
-              <Cloud className="w-4 h-4 text-[#0066CC] shrink-0" />
-              <span className="truncate">
-                {cloudSyncing
-                  ? 'جاري المزامنة...'
-                  : pendingCloudSync
-                  ? 'تعديلات لم تُرفع بعد'
-                  : 'مزامنة الآن'}
-              </span>
-            </span>
-            {pendingCloudSync && (
-              <span className="w-2 h-2 rounded-full bg-[#B45309] shrink-0" />
-            )}
-          </button>
-          {cloudStatusMsg && (
-            <div className="px-3 text-[11px] text-[#6E6E73] truncate">{cloudStatusMsg}</div>
           )}
           <a
             href="/logout"
@@ -1251,36 +1283,28 @@ export default function App() {
             </div>
           )}
 
-          {screen === 'control' && activeProject && evaluation && scheduleEval && (
-            <TodayView
+          {screen === 'control' && activeProject && evaluation && scheduleEval && wirRegister && (
+            <ControlRoomView
               project={activeProject}
               evaluation={evaluation}
               schedule={scheduleEval}
+              wirRegister={wirRegister}
               onOpenSystem={(sysId) => {
                 setSelectedSystemId(sysId);
                 setHighlightedComponentId(null);
-                setHighlightedTestId(null);
-                setReturnContext({ screen: 'control', label: 'اليوم' });
                 setScreen('tree');
               }}
               onJumpToComponent={handleJumpToTarget}
-              onQuickUpdateStatus={(sysId, compId, testId, newStatus) => {
-                const sys = activeProject.systems.find((s) => s.id === sysId);
-                const comp = sys?.components.find((c) => c.id === compId);
-                const test = comp?.tests.find((t) => t.id === testId);
-                if (!test) return;
-                handleUpdateTest(sysId, compId, testId, {
-                  status: newStatus,
-                  wirNumber: test.wirNumber,
-                  reviewCode: test.reviewCode,
-                  testDate: new Date().toISOString().slice(0, 10),
-                  note: test.note,
-                });
-              }}
               onGoToSchedule={() => setScreen('schedule')}
+              onGoToWir={(openBatch) => {
+                setOpenWirBatchOnEnter(Boolean(openBatch));
+                setScreen('wir');
+              }}
+              onGoToAttention={(tab) => {
+                if (tab) setAttentionInitialTab(tab);
+                setScreen('attention');
+              }}
               onGoToImport={() => setScreen('import')}
-              onGoToExport={() => setScreen('export')}
-              onDownloadDailyReport={() => void handleDownloadDailyReport()}
               onOpenGlobalSearch={() => setGlobalSearchOpen(true)}
             />
           )}
@@ -1292,112 +1316,59 @@ export default function App() {
               highlightedSystemId={highlightedSystemId}
               highlightedComponentId={highlightedComponentId}
               onUpdateScheduleDates={handleUpdateScheduleDates}
-              onBulkUpdateScheduleDates={handleBulkUpdateScheduleDates}
-              onClearScheduleDates={handleClearScheduleDates}
+              onUpdateStageDates={handleUpdateStageDates}
+              onCreateStageLink={handleCreateStageLink}
+              onRemoveStageLink={handleRemoveStageLink}
+              onUpdateTest={handleUpdateTest}
               onJumpToComponent={handleJumpToTarget}
             />
           )}
 
-          {(screen === 'setup' || screen === 'projects') && (
-            <div className="space-y-5">
-              <div className="inline-flex p-1 rounded-2xl bg-black/[0.05]">
-                {activeProject && (
-                  <button
-                    type="button"
-                    onClick={() => setScreen('setup')}
-                    className={`min-h-[40px] px-4 rounded-xl text-xs font-bold transition-all ${
-                      screen === 'setup' ? 'bg-white text-[#1D1D1F] shadow-xs' : 'text-[#6E6E73]'
-                    }`}
-                  >
-                    إعداد المشروع
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setScreen('projects')}
-                  className={`min-h-[40px] px-4 rounded-xl text-xs font-bold transition-all ${
-                    screen === 'projects' ? 'bg-white text-[#1D1D1F] shadow-xs' : 'text-[#6E6E73]'
-                  }`}
-                >
-                  المشاريع
-                </button>
-              </div>
-
-              {screen === 'projects' && (
-                <ProjectsView
-                  projects={projects}
-                  activeProjectId={activeProjectId}
-                  templates={templates}
-                  onSelectProject={handleSelectProject}
-                  onCreateProject={handleCreateProject}
-                  onDeleteProject={handleDeleteProject}
-                  onDeleteTemplate={handleDeleteTemplate}
-                  onDownloadSampleExcel={handleDownloadSampleExcel}
-                />
-              )}
-
-              {screen === 'setup' && activeProject && (
-                <ProjectSetupView
-                  project={activeProject}
-                  templates={templates}
-                  onUpdateProject={(updater) => handleUpdateProject(updater, false)}
-                  onSaveAsTemplate={handleSaveAsTemplate}
-                  onApplyTemplate={handleApplyTemplate}
-                  onGoToImport={() => setScreen('import')}
-                />
-              )}
-            </div>
+          {screen === 'wir' && activeProject && evaluation && scheduleEval && wirRegister && (
+            <WirRegisterView
+              project={activeProject}
+              schedule={scheduleEval}
+              wirRegister={wirRegister}
+              evaluation={evaluation}
+              autoOpenBatchModal={openWirBatchOnEnter}
+              onConsumeAutoOpen={() => setOpenWirBatchOnEnter(false)}
+              onJumpToComponent={handleJumpToTarget}
+              onBatchIssueWir={handleBatchIssueWir}
+              onUpdateWirReply={handleUpdateWirReply}
+              onBatchApplyWirLogUpdates={handleBatchApplyWirLogUpdates}
+            />
           )}
 
-          {(screen === 'import' || screen === 'export') && activeProject && (
-            <div className="space-y-5">
-              <div className="inline-flex p-1 rounded-2xl bg-black/[0.05]">
-                <button
-                  type="button"
-                  onClick={() => setScreen('import')}
-                  className={`min-h-[40px] px-4 rounded-xl text-xs font-bold transition-all ${
-                    screen === 'import' ? 'bg-white text-[#1D1D1F] shadow-xs' : 'text-[#6E6E73]'
-                  }`}
-                >
-                  استيراد وربط الإكسل
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setScreen('export')}
-                  className={`min-h-[40px] px-4 rounded-xl text-xs font-bold transition-all ${
-                    screen === 'export' ? 'bg-white text-[#1D1D1F] shadow-xs' : 'text-[#6E6E73]'
-                  }`}
-                >
-                  التصدير والمزامنة
-                </button>
-              </div>
+          {screen === 'projects' && (
+            <ProjectsView
+              projects={projects}
+              activeProjectId={activeProjectId}
+              templates={templates}
+              onSelectProject={handleSelectProject}
+              onCreateProject={handleCreateProject}
+              onDeleteProject={handleDeleteProject}
+              onDeleteTemplate={handleDeleteTemplate}
+              onDownloadSampleExcel={handleDownloadSampleExcel}
+            />
+          )}
 
-              {screen === 'import' && (
-                <ImportView
-                  project={activeProject}
-                  onConfirmImport={handleConfirmImport}
-                  onDownloadSampleExcel={handleDownloadSampleExcel}
-                />
-              )}
+          {screen === 'setup' && activeProject && (
+            <ProjectSetupView
+              project={activeProject}
+              templates={templates}
+              onUpdateProject={(updater) => handleUpdateProject(updater, false)}
+              onSaveAsTemplate={handleSaveAsTemplate}
+              onApplyTemplate={handleApplyTemplate}
+              onGoToImport={() => setScreen('import')}
+            />
+          )}
 
-              {screen === 'export' && evaluation && (
-                <ExportView
-                  project={activeProject}
-                  evaluation={evaluation}
-                  syncState={syncState}
-                  hasLinkedHandle={Boolean(linkedHandleRecord)}
-                  onSaveDirectlyNow={flushDirectWriteToDisk}
-                  onCheckExternalChanges={async () => {
-                    if (activeProject && linkedHandleRecord) {
-                      await checkExternalChangesForProject(activeProject, linkedHandleRecord, true);
-                    }
-                  }}
-                  onDownloadUpdatedExcel={handleDownloadUpdatedExcel}
-                  onCreateBackupNow={handleCreateBackupNow}
-                  onGoToImport={() => setScreen('import')}
-                />
-              )}
-            </div>
+          {screen === 'import' && activeProject && (
+            <ImportView
+              project={activeProject}
+              onConfirmImport={handleConfirmImport}
+              onDownloadSampleExcel={handleDownloadSampleExcel}
+            />
           )}
 
           {screen === 'systems' && activeProject && evaluation && (
@@ -1423,23 +1394,9 @@ export default function App() {
               system={selectedSystem}
               evaluation={evaluation}
               highlightedComponentId={highlightedComponentId}
-              highlightedTestId={highlightedTestId}
-              returnLabel={returnContext?.label ?? null}
-              onReturnBack={() => {
-                if (returnContext) {
-                  setScreen(returnContext.screen);
-                  setReturnContext(null);
-                }
-              }}
-              onBackToSystems={() => {
-                setReturnContext(null);
-                setScreen('systems');
-              }}
+              onBackToSystems={() => setScreen('systems')}
               onJumpToTarget={handleJumpToTarget}
               onUpdateTest={handleUpdateTest}
-              onBulkUpdateTests={handleBulkUpdateTests}
-              canUndoBulk={Boolean(undoBulkSnapshot)}
-              onUndoBulk={handleUndoBulk}
               onUpdateBulkQty={handleUpdateBulkQty}
               onAddComponent={handleAddComponent}
             />
@@ -1450,6 +1407,15 @@ export default function App() {
               evaluation={evaluation}
               initialTab={attentionInitialTab}
               onJumpToComponent={handleJumpToTarget}
+              onQuickInviteTest={(sysId, compId, testId, note) =>
+                handleUpdateTest(sysId, compId, testId, {
+                  status: 'invited',
+                  wirNumber: '',
+                  reviewCode: '',
+                  testDate: new Date().toISOString().slice(0, 10),
+                  note,
+                })
+              }
               onQuickUpdateStatus={(sysId, compId, testId, newStatus) => {
                 const sys = activeProject.systems.find((s) => s.id === sysId);
                 const comp = sys?.components.find((c) => c.id === compId);
@@ -1459,10 +1425,28 @@ export default function App() {
                   status: newStatus,
                   wirNumber: test.wirNumber,
                   reviewCode: test.reviewCode,
-                  testDate: test.testDate || new Date().toISOString().slice(0, 10),
+                  testDate: test.testDate,
                   note: test.note,
                 });
               }}
+            />
+          )}
+
+          {screen === 'export' && activeProject && evaluation && (
+            <ExportView
+              project={activeProject}
+              evaluation={evaluation}
+              syncState={syncState}
+              hasLinkedHandle={Boolean(linkedHandleRecord)}
+              onSaveDirectlyNow={flushDirectWriteToDisk}
+              onCheckExternalChanges={async () => {
+                if (activeProject && linkedHandleRecord) {
+                  await checkExternalChangesForProject(activeProject, linkedHandleRecord, true);
+                }
+              }}
+              onDownloadUpdatedExcel={handleDownloadUpdatedExcel}
+              onCreateBackupNow={handleCreateBackupNow}
+              onGoToImport={() => setScreen('import')}
             />
           )}
         </div>
@@ -1473,10 +1457,7 @@ export default function App() {
         <div className="grid grid-cols-5 items-center h-[58px] px-1">
           {mobilePrimaryTabs.map((item) => {
             const active =
-              screen === item.key ||
-              (screen === 'tree' && item.key === 'systems') ||
-              (screen === 'export' && item.key === 'import') ||
-              (screen === 'projects' && item.key === 'setup');
+              screen === item.key || (screen === 'tree' && item.key === 'systems');
             return (
               <button
                 key={item.key}
@@ -1510,6 +1491,26 @@ export default function App() {
             );
           })}
 
+          {/* 5th Tab: More / Tools Drawer */}
+          <button
+            type="button"
+            onClick={() => setShowMobileMenu((v) => !v)}
+            className={`relative flex flex-col items-center justify-center min-h-[48px] rounded-xl transition-colors ${
+              showMobileMenu || ['attention', 'import', 'setup', 'export', 'projects'].includes(screen)
+                ? 'text-[#0055D4]'
+                : 'text-[#6E6E73]'
+            }`}
+          >
+            <div className="relative">
+              <Menu className="w-5 h-5" />
+              {evaluation && evaluation.totals.attentionCount > 0 ? (
+                <span className="absolute -top-1 -left-2 text-[10px] font-bold text-[#C81E1E] tabular-nums">
+                  {evaluation.totals.attentionCount}
+                </span>
+              ) : null}
+            </div>
+            <span className="text-[10px] font-semibold mt-0.5 whitespace-nowrap">المزيد</span>
+          </button>
         </div>
       </nav>
 
@@ -1598,15 +1599,9 @@ export default function App() {
         />
       )}
 
-      {/* External Excel File Change Diff & Merge Modal (via Portal) */}
-      <ModalPortal
-        open={Boolean(externalDiffModal)}
-        onClose={() => {
-          setExternalDiffModal(null);
-          setSyncState('saved');
-        }}
-      >
-        {externalDiffModal && (
+      {/* External Excel File Change Diff & Merge Modal */}
+      {externalDiffModal && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl border border-black/[0.08] p-6 space-y-4">
             <div className="flex items-center gap-2 text-[#0055D4]">
               <RefreshCw className="w-5 h-5" />
@@ -1644,6 +1639,28 @@ export default function App() {
               </div>
             </div>
 
+            {(externalDiffModal.diff.addedCodes.length > 0 ||
+              externalDiffModal.diff.modifiedCodes.length > 0) && (
+              <div className="text-xs text-[#6E6E73] max-h-28 overflow-y-auto space-y-1">
+                {externalDiffModal.diff.addedCodes.length > 0 && (
+                  <div>
+                    <span className="font-semibold text-[#1D1D1F]">جديد: </span>
+                    <span className="font-mono">
+                      {externalDiffModal.diff.addedCodes.slice(0, 8).join(', ')}
+                    </span>
+                  </div>
+                )}
+                {externalDiffModal.diff.modifiedCodes.length > 0 && (
+                  <div>
+                    <span className="font-semibold text-[#1D1D1F]">معدّل: </span>
+                    <span className="font-mono">
+                      {externalDiffModal.diff.modifiedCodes.slice(0, 8).join(', ')}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="flex items-center justify-end gap-2 pt-2">
               <button
                 type="button"
@@ -1664,9 +1681,8 @@ export default function App() {
               </button>
             </div>
           </div>
-        )}
-      </ModalPortal>
-
+        </div>
+      )}
     </div>
   );
 }

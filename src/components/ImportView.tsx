@@ -31,6 +31,7 @@ interface ImportViewProps {
     buffer: ArrayBuffer;
     sheetName: string;
     mapping: ExcelColumnMapping;
+    typeOverrides?: Record<string, string>;
     fileName: string;
     lastModified: number;
     mode: 'fs_api' | 'manual_upload';
@@ -84,6 +85,7 @@ export function ImportView({
 
   const [selectedSheet, setSelectedSheet] = useState<string>('');
   const [mapping, setMapping] = useState<ExcelColumnMapping>(project.setup.mapping);
+  const [typeOverrides, setTypeOverrides] = useState<Record<string, string>>({});
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
 
@@ -169,8 +171,8 @@ export function ImportView({
 
   const preview: ImportPreviewResult | null = useMemo(() => {
     if (!loadedFile || !selectedSheet) return null;
-    return previewExcelImport(loadedFile.workbook, selectedSheet, mapping, project);
-  }, [loadedFile, selectedSheet, mapping, project]);
+    return previewExcelImport(loadedFile.workbook, selectedSheet, mapping, project, typeOverrides);
+  }, [loadedFile, selectedSheet, mapping, project, typeOverrides]);
 
   const handleConfirm = async () => {
     if (!loadedFile || !selectedSheet) return;
@@ -181,6 +183,7 @@ export function ImportView({
         buffer: loadedFile.buffer,
         sheetName: selectedSheet,
         mapping,
+        typeOverrides,
         fileName: loadedFile.fileName,
         lastModified: loadedFile.lastModified,
         mode: loadedFile.mode,
@@ -428,6 +431,52 @@ export function ImportView({
               ))}
             </div>
           </div>
+
+          {/* Automatic Type Inference Review (when Type column is missing or blank) */}
+          {preview.inferredTypeCount > 0 && (
+            <div className="bg-white rounded-2xl border border-black/[0.08] p-5 sm:p-6 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-[#0066CC]" />
+                  <h2 className="text-sm font-bold text-[#1D1D1F]">
+                    استنتاج النوع تلقائياً من الاسم والكود ({preview.inferredTypeCount} صف)
+                  </h2>
+                </div>
+                <span className="text-[11px] text-[#6E6E73]">
+                  يمكنك تعديل نوع أي بند قبل الاعتماد
+                </span>
+              </div>
+              <div className="max-h-56 overflow-y-auto divide-y divide-black/[0.06]">
+                {preview.inferredRows.map((item) => (
+                  <div
+                    key={item.code}
+                    className="py-2 flex items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <span className="font-mono font-semibold text-[#1D1D1F]">{item.code}</span>
+                      <span className="text-[#6E6E73] mr-2 truncate">{item.name}</span>
+                    </div>
+                    <select
+                      value={typeOverrides[item.code.toUpperCase()] ?? item.typeId}
+                      onChange={(e) =>
+                        setTypeOverrides((prev) => ({
+                          ...prev,
+                          [item.code.toUpperCase()]: e.target.value,
+                        }))
+                      }
+                      className="min-h-[36px] px-2.5 rounded-lg bg-[#F5F5F7] border border-black/[0.08] text-xs font-semibold text-[#1D1D1F] shrink-0"
+                    >
+                      {project.setup.types.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Discovered Dependencies & Unmapped Rows Diagnostics */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

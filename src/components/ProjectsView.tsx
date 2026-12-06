@@ -197,7 +197,7 @@ export function ProjectsView({
                     </div>
                   </div>
                   <div>
-                    <div className="text-[#6E6E73]">جاهز للتنفيذ</div>
+                    <div className="text-[#6E6E73]">جاهز للدعوة</div>
                     <div className="font-semibold text-[#0055D4] tabular-nums mt-0.5">
                       {ev.totals.readyToInviteCount} اختبار
                     </div>
@@ -370,7 +370,7 @@ export function ProjectsView({
                     type="text"
                     value={code}
                     onChange={(e) => setCode(e.target.value)}
-                    placeholder="رمز المشروع"
+                    placeholder="كود المشروع"
                     dir="ltr"
                     className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#F5F5F7] border border-black/[0.08] text-sm font-mono text-left text-[#1D1D1F] focus:bg-white focus:border-[#0055D4]"
                   />
@@ -402,7 +402,7 @@ export function ProjectsView({
                   rows={2}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  placeholder="نطاق الأعمال"
+                  placeholder="الوصف"
                   className="w-full p-3.5 rounded-xl bg-[#F5F5F7] border border-black/[0.08] text-sm text-[#1D1D1F] focus:bg-white focus:border-[#0055D4]"
                 />
               </div>

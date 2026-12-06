@@ -1,14 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Calendar,
-  Check,
   CheckCircle2,
   Clock,
-  Copy,
   Lock,
   MapPin,
   Search,
@@ -51,7 +48,6 @@ export function GlobalSearchModal({
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const results = useMemo(
@@ -499,48 +495,14 @@ export function GlobalSearchModal({
             className="min-h-[44px] px-4 rounded-xl bg-[#F5F5F7] text-[#1D1D1F] text-xs sm:text-sm font-semibold hover:bg-black/[0.08] inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
           >
             <Calendar className="w-4 h-4 text-[#0055D4]" />
-            <span>في الجدول</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={async () => {
-              const summary = [
-                `${item.code} — ${item.name} (${item.systemCode})`,
-                `الموقع: ${item.location || 'غير محدد'} | الإنجاز: ${item.percent}%`,
-                `الحالة: ${item.nextAction.headline}`,
-                ...item.tests.map(
-                  (t) => `- ${t.name}: ${STATUS_LABEL_MAP[t.status]}${t.note ? ` (${t.note})` : ''}`
-                ),
-              ].join('\n');
-              try {
-                await navigator.clipboard.writeText(summary);
-              } catch {
-                // ignore
-              }
-              setCopiedId(item.id);
-              window.setTimeout(() => setCopiedId(null), 2000);
-            }}
-            className="min-h-[44px] px-4 rounded-xl bg-[#F5F5F7] text-[#1D1D1F] text-xs sm:text-sm font-semibold hover:bg-black/[0.08] inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-          >
-            {copiedId === item.id ? (
-              <>
-                <Check className="w-4 h-4 text-[#15803D]" />
-                <span className="text-[#15803D]">تم النسخ</span>
-              </>
-            ) : (
-              <>
-                <Copy className="w-4 h-4 text-[#6E6E73]" />
-                <span>نسخ ملخص للرد</span>
-              </>
-            )}
+            <span>موقعه في القانت</span>
           </button>
         </div>
       </div>
     );
   };
 
-  return createPortal(
+  return (
     <div
       className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[3px] flex items-end md:items-center justify-center p-0 md:p-6"
       onClick={onClose}
@@ -560,7 +522,7 @@ export function GlobalSearchModal({
               setQuery(e.target.value);
               setMobileDetailOpen(false);
             }}
-            placeholder="بحث"
+            placeholder="بحث شامل"
             className="flex-1 min-h-[44px] bg-transparent text-sm sm:text-base text-[#1D1D1F] placeholder:text-[#86868B] focus:outline-none"
           />
           {query && (
@@ -682,7 +644,6 @@ export function GlobalSearchModal({
           </div>
         </div>
       </div>
-    </div>,
-    document.body
+    </div>
   );
 }

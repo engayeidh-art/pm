@@ -22,7 +22,7 @@ import {
   ProjectTemplate,
   TestTemplate,
 } from '../types';
-import { generateId } from '../defaults';
+import { APPLE_STAGE_PALETTE, generateId, getDefaultStageColor } from '../defaults';
 import { describeTarget, wouldCreateCycle } from '../engine/dependencies';
 import { autoDetectMapping } from '../engine/excel';
 import { ComponentTypeIcon, ICON_OPTIONS } from './Icons';
@@ -50,26 +50,27 @@ const SECTION_TABS: { key: SetupSection; label: string }[] = [
 const MAPPING_FIELDS: {
   key: Exclude<keyof ExcelColumnMapping, 'testColumns'>;
   label: string;
+  hint: string;
 }[] = [
-  { key: 'system', label: 'النظام (System)' },
-  { key: 'type', label: 'نوع العنصر (Type)' },
-  { key: 'code', label: 'الكود الفريد (Tag/Code)' },
-  { key: 'name', label: 'الاسم / الوصف (Name)' },
-  { key: 'parent', label: 'الأب / مصدر التغذية (Fed From)' },
-  { key: 'loop', label: 'اللوب (Loop)' },
-  { key: 'location', label: 'الموقع (Location)' },
-  { key: 'qty', label: 'الكمية المخططة (Qty)' },
-  { key: 'installedQty', label: 'الكمية المنفذة (Installed)' },
-  { key: 'testedQty', label: 'الكمية المختبرة (Tested)' },
-  { key: 'unit', label: 'الوحدة (Unit)' },
-  { key: 'status', label: 'الحالة العامة (Status)' },
-  { key: 'wir', label: 'رقم الدعوة (WIR)' },
-  { key: 'reviewCode', label: 'كود المراجعة (Review Code)' },
-  { key: 'testDate', label: 'تاريخ الاختبار (Test Date)' },
-  { key: 'plannedStart', label: 'البداية المخططة (Planned Start)' },
-  { key: 'plannedFinish', label: 'النهاية المخططة (Planned Finish)' },
-  { key: 'dependsOn', label: 'الارتباط (Depends On)' },
-  { key: 'note', label: 'الملاحظات (Note)' },
+  { key: 'system', label: 'النظام (System)', hint: 'اسم عمود النظام' },
+  { key: 'type', label: 'نوع العنصر (Type)', hint: 'اسم عمود النوع' },
+  { key: 'code', label: 'الكود الفريد (Tag/Code)', hint: 'اسم عمود الكود' },
+  { key: 'name', label: 'الاسم / الوصف (Name)', hint: 'اسم عمود الاسم' },
+  { key: 'parent', label: 'الأب / مصدر التغذية (Fed From)', hint: 'اسم عمود مصدر التغذية' },
+  { key: 'loop', label: 'اللوب / الدائرة (Loop)', hint: 'اسم عمود الدائرة' },
+  { key: 'location', label: 'الموقع (Location)', hint: 'اسم عمود الموقع' },
+  { key: 'qty', label: 'الكمية المخططة (Qty)', hint: 'اسم عمود الكمية' },
+  { key: 'installedQty', label: 'الكمية المنفذة (Installed)', hint: 'اسم عمود المنفذ' },
+  { key: 'testedQty', label: 'الكمية المختبرة (Tested)', hint: 'اسم عمود المختبر' },
+  { key: 'unit', label: 'الوحدة (Unit)', hint: 'اسم عمود الوحدة' },
+  { key: 'status', label: 'الحالة العامة (Status)', hint: 'اسم عمود الحالة' },
+  { key: 'wir', label: 'رقم الدعوة (WIR)', hint: 'اسم عمود WIR' },
+  { key: 'reviewCode', label: 'كود المراجعة (Review Code)', hint: 'اسم عمود كود المراجعة' },
+  { key: 'testDate', label: 'تاريخ الاختبار (Test Date)', hint: 'اسم عمود التاريخ' },
+  { key: 'plannedStart', label: 'البداية المخططة (Planned Start)', hint: 'اسم عمود البداية المخططة' },
+  { key: 'plannedFinish', label: 'النهاية المخططة (Planned Finish)', hint: 'اسم عمود النهاية المخططة' },
+  { key: 'dependsOn', label: 'الارتباط (Depends On)', hint: 'اسم عمود الارتباط' },
+  { key: 'note', label: 'الملاحظات (Note)', hint: 'اسم عمود الملاحظات' },
 ];
 
 export function ProjectSetupView({
@@ -94,6 +95,7 @@ export function ProjectSetupView({
   );
   const [newTestName, setNewTestName] = useState('');
   const [newTestCode, setNewTestCode] = useState('');
+  const [newTestColor, setNewTestColor] = useState<string>(APPLE_STAGE_PALETTE[0].hex);
   const [newTestRequired, setNewTestRequired] = useState(true);
   const [newTestRequiresPrev, setNewTestRequiresPrev] = useState(true);
 
@@ -187,6 +189,8 @@ export function ProjectSetupView({
       order: currentList.length + 1,
       required: newTestRequired,
       requiresPrevious: currentList.length === 0 ? false : newTestRequiresPrev,
+      color: newTestColor || getDefaultStageColor(currentList.length),
+      defaultDurationDays: 2,
     };
     onUpdateProject((prev) => ({
       ...prev,
@@ -200,6 +204,35 @@ export function ProjectSetupView({
     }));
     setNewTestName('');
     setNewTestCode('');
+    setNewTestColor(getDefaultStageColor(currentList.length + 1));
+  };
+
+  const handleChangeTestColor = (typeId: string, tplId: string, hexColor: string) => {
+    onUpdateProject((prev) => ({
+      ...prev,
+      setup: {
+        ...prev.setup,
+        testTemplates: {
+          ...prev.setup.testTemplates,
+          [typeId]: (prev.setup.testTemplates[typeId] ?? []).map((t) =>
+            t.id === tplId ? { ...t, color: hexColor } : t
+          ),
+        },
+      },
+      systems: prev.systems.map((sys) => ({
+        ...sys,
+        components: sys.components.map((comp) =>
+          comp.typeId !== typeId
+            ? comp
+            : {
+                ...comp,
+                tests: comp.tests.map((tst) =>
+                  tst.templateId === tplId ? { ...tst, color: hexColor } : tst
+                ),
+              }
+        ),
+      })),
+    }));
   };
 
   const handleMoveTestTemplate = (typeId: string, index: number, dir: -1 | 1) => {
@@ -608,7 +641,10 @@ export function ProjectSetupView({
                     className="p-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                   >
                     <div className="flex items-center gap-3.5">
-                      <span className="w-7 h-7 rounded-lg bg-[#F5F5F7] text-xs font-bold tabular-nums text-[#1D1D1F] inline-flex items-center justify-center shrink-0">
+                      <span
+                        className="w-7 h-7 rounded-lg text-xs font-bold tabular-nums text-white inline-flex items-center justify-center shrink-0"
+                        style={{ backgroundColor: tpl.color || getDefaultStageColor(idx) }}
+                      >
                         {idx + 1}
                       </span>
                       <div>
@@ -619,11 +655,30 @@ export function ProjectSetupView({
                             {' '}
                             · {tpl.required ? 'مطلوب للاعتماد' : 'اختياري'} ·{' '}
                             {idx === 0
-                              ? 'أول اختبار في التسلسل'
+                              ? 'أول مرحلة في التسلسل'
                               : tpl.requiresPrevious
-                                ? 'يحتاج نجاح الاختبار السابق'
-                                : 'لا يعتمد على السابق'}
+                                ? 'يحتاج نجاح المرحلة السابقة'
+                                : 'لا يعتمد على السابقة'}
                           </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 mt-2">
+                          {APPLE_STAGE_PALETTE.map((sw) => {
+                            const active = (tpl.color || getDefaultStageColor(idx)) === sw.hex;
+                            return (
+                              <button
+                                key={sw.hex}
+                                type="button"
+                                onClick={() => handleChangeTestColor(selectedTypeId, tpl.id, sw.hex)}
+                                title={sw.label}
+                                style={{ backgroundColor: sw.hex }}
+                                className={`w-5 h-5 rounded-full transition-transform ${
+                                  active
+                                    ? 'ring-2 ring-offset-2 ring-[#1D1D1F] scale-110'
+                                    : 'opacity-70 hover:opacity-100'
+                                }`}
+                              />
+                            );
+                          })}
                         </div>
                       </div>
                     </div>
@@ -697,7 +752,7 @@ export function ProjectSetupView({
                 type="text"
                 value={newTestName}
                 onChange={(e) => setNewTestName(e.target.value)}
-                placeholder="اسم الاختبار"
+                placeholder="اسم المرحلة"
                 className="sm:col-span-2 min-h-[44px] px-3.5 rounded-xl bg-[#F5F5F7] border border-black/[0.08] text-sm"
               />
               <input
@@ -712,10 +767,27 @@ export function ProjectSetupView({
                 type="submit"
                 className="min-h-[44px] px-4 rounded-xl bg-[#0055D4] text-white text-sm font-semibold hover:bg-[#0044AD]"
               >
-                إضافة الاختبار
+                إضافة المرحلة
               </button>
             </div>
-            <div className="flex flex-wrap items-center gap-5 text-xs">
+            <div className="flex flex-wrap items-center gap-4 text-xs">
+              <div className="flex items-center gap-2">
+                <span className="text-[#6E6E73] font-medium">لون المرحلة:</span>
+                {APPLE_STAGE_PALETTE.map((sw) => (
+                  <button
+                    key={sw.hex}
+                    type="button"
+                    onClick={() => setNewTestColor(sw.hex)}
+                    title={sw.label}
+                    style={{ backgroundColor: sw.hex }}
+                    className={`w-5 h-5 rounded-full transition-transform ${
+                      newTestColor === sw.hex
+                        ? 'ring-2 ring-offset-2 ring-[#1D1D1F] scale-110'
+                        : 'opacity-70 hover:opacity-100'
+                    }`}
+                  />
+                ))}
+              </div>
               <label className="inline-flex items-center gap-2 min-h-[44px] cursor-pointer">
                 <input
                   type="checkbox"
@@ -723,7 +795,7 @@ export function ProjectSetupView({
                   onChange={(e) => setNewTestRequired(e.target.checked)}
                   className="w-4 h-4 accent-[#0055D4]"
                 />
-                <span>اختبار مطلوب لإتمام العنصر</span>
+                <span>مطلوبة لإتمام العنصر</span>
               </label>
               <label className="inline-flex items-center gap-2 min-h-[44px] cursor-pointer">
                 <input
@@ -732,7 +804,7 @@ export function ProjectSetupView({
                   onChange={(e) => setNewTestRequiresPrev(e.target.checked)}
                   className="w-4 h-4 accent-[#0055D4]"
                 />
-                <span>يحتاج نجاح الاختبار الذي قبله</span>
+                <span>تحتاج نجاح المرحلة السابقة</span>
               </label>
             </div>
           </form>
@@ -1206,7 +1278,7 @@ export function ProjectSetupView({
                 <label className="block text-xs font-semibold text-[#1D1D1F]">{field.label}</label>
                 {availableHeaders.length > 0 ? (
                   <select
-                    value={project.setup.mapping[field.key] ?? ''}
+                    value={project.setup.mapping[field.key]}
                     onChange={(e) => handleUpdateMappingField(field.key, e.target.value)}
                     className="w-full min-h-[44px] px-3 rounded-xl bg-[#F5F5F7] border border-black/[0.08] text-sm"
                   >
@@ -1217,8 +1289,8 @@ export function ProjectSetupView({
                       </option>
                     ))}
                     {project.setup.mapping[field.key] &&
-                      !availableHeaders.includes(project.setup.mapping[field.key] ?? '') && (
-                        <option value={project.setup.mapping[field.key] ?? ''}>
+                      !availableHeaders.includes(project.setup.mapping[field.key]) && (
+                        <option value={project.setup.mapping[field.key]}>
                           {project.setup.mapping[field.key]} (مخصّص)
                         </option>
                       )}
@@ -1226,9 +1298,9 @@ export function ProjectSetupView({
                 ) : (
                   <input
                     type="text"
-                    value={project.setup.mapping[field.key] ?? ''}
+                    value={project.setup.mapping[field.key]}
                     onChange={(e) => handleUpdateMappingField(field.key, e.target.value)}
-                    placeholder={field.label}
+                    placeholder={field.hint}
                     className="w-full min-h-[44px] px-3 rounded-xl bg-[#F5F5F7] border border-black/[0.08] text-sm"
                   />
                 )}
@@ -1264,7 +1336,7 @@ export function ProjectSetupView({
                         type="text"
                         value={project.setup.mapping.testColumns[tpl.id] ?? ''}
                         onChange={(e) => handleUpdateTestColMapping(tpl.id, e.target.value)}
-                        placeholder="عمود الإكسل"
+                        placeholder="اسم العمود"
                         dir="ltr"
                         className="w-full min-h-[44px] px-3 rounded-xl bg-[#F5F5F7] border border-black/[0.08] text-sm font-mono text-left"
                       />

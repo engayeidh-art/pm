@@ -14,9 +14,11 @@ import {
 import {
   createSampleProject,
   generateId,
+  getDefaultStageColor,
   STATUS_LABEL_MAP,
 } from '../defaults';
 import { evaluateProject, wouldCreateCycle } from './dependencies';
+import { inferComponentTypeFromText } from './hierarchy';
 
 export interface ParsedWorkbookInfo {
   sheetNames: string[];
@@ -38,6 +40,14 @@ export interface DiscoveredDependencyPreview {
   alreadyExists: boolean;
 }
 
+export interface InferredTypePreviewRow {
+  rowIndex: number;
+  code: string;
+  name: string;
+  typeId: string;
+  typeName: string;
+}
+
 export interface ImportPreviewResult {
   sheetName: string;
   headers: string[];
@@ -47,6 +57,8 @@ export interface ImportPreviewResult {
   addedCount: number;
   updatedCount: number;
   unchangedCount: number;
+  inferredTypeCount: number;
+  inferredRows: InferredTypePreviewRow[];
   unmappedRows: UnmappedRowIssue[];
   discoveredDependencies: DiscoveredDependencyPreview[];
   previewSystems: { code: string; name: string; count: number }[];
@@ -285,7 +297,17 @@ export function parseReviewCode(raw: unknown): ReviewCode {
   return '';
 }
 
-function matchComponentType(rawType: string, types: ComponentTypeDef[]): ComponentTypeDef {
+function matchComponentType(
+  rawType: string,
+  code: string,
+  name: string,
+  types: ComponentTypeDef[],
+  overrideTypeId?: string
+): { typeDef: ComponentTypeDef; wasInferred: boolean } {
+  if (overrideTypeId) {
+    const overridden = types.find((t) => t.id === overrideTypeId);
+    if (overridden) return { typeDef: overridden, wasInferred: false };
+  }
   const norm = rawType.trim().toLowerCase();
   if (norm) {
     const exact = types.find(
@@ -294,15 +316,17 @@ function matchComponentType(rawType: string, types: ComponentTypeDef[]): Compone
         t.name.toLowerCase() === norm ||
         t.aliases.some((a) => a.toLowerCase() === norm)
     );
-    if (exact) return exact;
+    if (exact) return { typeDef: exact, wasInferred: false };
     const partial = types.find(
       (t) =>
         t.name.toLowerCase().includes(norm) ||
         t.aliases.some((a) => norm.includes(a.toLowerCase()))
     );
-    if (partial) return partial;
+    if (partial) return { typeDef: partial, wasInferred: false };
   }
-  return types[0];
+  // Automatically infer panel / cable / device / loop / bulk from code & name when Type is blank or unrecognized
+  const inferred = inferComponentTypeFromText(code, name, types);
+  return { typeDef: inferred.typeDef, wasInferred: true };
 }
 
 function parseNumber(val: unknown): number {
@@ -334,6 +358,7 @@ interface ExtractedRow {
   systemCode: string;
   systemName: string;
   typeDef: ComponentTypeDef;
+  typeWasInferred: boolean;
   code: string;
   name: string;
   parentCode: string;
@@ -361,7 +386,8 @@ function extractRowsFromSheet(
   workbook: XLSX.WorkBook,
   sheetName: string,
   mapping: ExcelColumnMapping,
-  setup: ProjectSetup
+  setup: ProjectSetup,
+  typeOverrides?: Record<string, string>
 ): {
   headers: string[];
   rows: ExtractedRow[];
@@ -456,7 +482,13 @@ function extractRowsFromSheet(
     // Keep full hyphenated system codes like LV-CBL intact; only split on em-dash or colon
     const systemCode = (rawSystem || 'GENERAL').split(/[—:]/)[0].trim().toUpperCase() || 'GENERAL';
     const systemName = rawSystem || 'نظام عام';
-    const typeDef = matchComponentType(rawType, setup.types);
+    const { typeDef, wasInferred } = matchComponentType(
+      rawType,
+      code,
+      name,
+      setup.types,
+      typeOverrides?.[normCode]
+    );
 
     const testCellValues: Record<string, TestStatus> = {};
     const testSubValues: Record<string, string> = {};
@@ -475,6 +507,7 @@ function extractRowsFromSheet(
       systemCode,
       systemName,
       typeDef,
+      typeWasInferred: wasInferred,
       code,
       name: name || code,
       parentCode: getCell(idxParent),
@@ -521,13 +554,15 @@ export function previewExcelImport(
   workbook: XLSX.WorkBook,
   sheetName: string,
   mapping: ExcelColumnMapping,
-  project: Project
+  project: Project,
+  typeOverrides?: Record<string, string>
 ): ImportPreviewResult {
   const { headers, rows, unmappedRows } = extractRowsFromSheet(
     workbook,
     sheetName,
     mapping,
-    project.setup
+    project.setup,
+    typeOverrides
   );
 
   const existingByCode = new Map<string, ComponentItem>();
@@ -614,6 +649,15 @@ export function previewExcelImport(
     }
   }
 
+  const inferredAll = rows.filter((r) => r.typeWasInferred || Boolean(typeOverrides?.[r.code.toUpperCase()]));
+  const inferredRows: InferredTypePreviewRow[] = inferredAll.slice(0, 40).map((r) => ({
+    rowIndex: r.rowIndex + 1,
+    code: r.code,
+    name: r.name,
+    typeId: r.typeDef.id,
+    typeName: r.typeDef.name,
+  }));
+
   return {
     sheetName,
     headers,
@@ -623,6 +667,8 @@ export function previewExcelImport(
     addedCount,
     updatedCount,
     unchangedCount,
+    inferredTypeCount: inferredAll.length,
+    inferredRows,
     unmappedRows,
     discoveredDependencies,
     previewSystems: Array.from(systemsAgg.values()),
@@ -640,9 +686,16 @@ export function mergeImportIntoProject(
     fileName: string;
     lastModified: number;
     mode: 'fs_api' | 'manual_upload' | 'demo';
-  }
+  },
+  typeOverrides?: Record<string, string>
 ): { project: Project; stats: { added: number; updated: number; depsAdded: number } } {
-  const { headers, rows } = extractRowsFromSheet(workbook, sheetName, mapping, project.setup);
+  const { headers, rows } = extractRowsFromSheet(
+    workbook,
+    sheetName,
+    mapping,
+    project.setup,
+    typeOverrides
+  );
 
   const nextProject: Project = structuredClone(project);
   nextProject.setup.mapping = structuredClone(mapping);
@@ -773,6 +826,7 @@ export function mergeImportIntoProject(
             wirNumber: fallbackStatus !== 'not_started' ? row.wirNumber : '',
             reviewCode: fallbackStatus !== 'not_started' ? row.reviewCode : '',
             testDate: fallbackStatus !== 'not_started' ? row.testDate : '',
+            color: tpl.color || getDefaultStageColor(idx),
             note: idx === 0 ? row.note : '',
             history:
               fallbackStatus !== 'not_started'
