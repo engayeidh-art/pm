@@ -449,7 +449,8 @@ function extractRowsFromSheet(
       });
     }
 
-    const systemCode = (rawSystem || 'GENERAL').split(/[-—:]/)[0].trim().toUpperCase() || 'GENERAL';
+    // Keep full hyphenated system codes like LV-CBL intact; only split on em-dash or colon
+    const systemCode = (rawSystem || 'GENERAL').split(/[—:]/)[0].trim().toUpperCase() || 'GENERAL';
     const systemName = rawSystem || 'نظام عام';
     const typeDef = matchComponentType(rawType, setup.types);
 

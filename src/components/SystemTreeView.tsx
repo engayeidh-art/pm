@@ -105,18 +105,71 @@ export function SystemTreeView({
   onUpdateBulkQty,
   onAddComponent,
 }: SystemTreeViewProps) {
-  const [viewMode, setViewMode] = useState<ViewMode>('matrix');
+  const [viewMode, setViewMode] = useState<ViewMode>(() =>
+    typeof window !== 'undefined' && window.innerWidth < 768 ? 'tree' : 'matrix'
+  );
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(new Set());
   const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
   const [activeHighlightId, setActiveHighlightId] = useState<string | null>(
     highlightedComponentId ?? null
   );
 
-  // Sticky Filters
-  const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-  const [locationFilter, setLocationFilter] = useState<string>('all');
-  const [stageFilter, setStageFilter] = useState<string>('all');
+  // Saved Sticky Multi-Filters (persisted in localStorage per system)
+  const filterStorageKey = `madar_tree_filters_${system.id}`;
+  const loadSavedFilters = () => {
+    try {
+      const raw = localStorage.getItem(filterStorageKey);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  };
+  const savedInit = useMemo(loadSavedFilters, [filterStorageKey]);
+
+  const [searchQuery, setSearchQuery] = useState<string>(savedInit.searchQuery ?? '');
+  const [selectedStatuses, setSelectedStatuses] = useState<string[]>(
+    Array.isArray(savedInit.selectedStatuses) ? savedInit.selectedStatuses : []
+  );
+  const [selectedStages, setSelectedStages] = useState<string[]>(
+    Array.isArray(savedInit.selectedStages) ? savedInit.selectedStages : []
+  );
+  const [subStatusFilter, setSubStatusFilter] = useState<string>(savedInit.subStatusFilter ?? 'all');
+  const [reviewCodeFilter, setReviewCodeFilter] = useState<string>(savedInit.reviewCodeFilter ?? 'all');
+  const [wirPresenceFilter, setWirPresenceFilter] = useState<'all' | 'has_wir' | 'no_wir'>(
+    savedInit.wirPresenceFilter ?? 'all'
+  );
+  const [panelFilter, setPanelFilter] = useState<string>(savedInit.panelFilter ?? 'all');
+  const [locationFilter, setLocationFilter] = useState<string>(savedInit.locationFilter ?? 'all');
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        filterStorageKey,
+        JSON.stringify({
+          searchQuery,
+          selectedStatuses,
+          selectedStages,
+          subStatusFilter,
+          reviewCodeFilter,
+          wirPresenceFilter,
+          panelFilter,
+          locationFilter,
+        })
+      );
+    } catch {
+      // ignore
+    }
+  }, [
+    filterStorageKey,
+    searchQuery,
+    selectedStatuses,
+    selectedStages,
+    subStatusFilter,
+    reviewCodeFilter,
+    wirPresenceFilter,
+    panelFilter,
+    locationFilter,
+  ]);
 
   // Multi-select & Bulk Action Bar
   const [selectedCompIds, setSelectedCompIds] = useState<Set<string>>(new Set());
@@ -167,9 +220,13 @@ export function SystemTreeView({
     if (!highlightedComponentId) return;
     setActiveHighlightId(highlightedComponentId);
     setSearchQuery('');
-    setStatusFilter('all');
+    setSelectedStatuses([]);
+    setSelectedStages([]);
+    setSubStatusFilter('all');
+    setReviewCodeFilter('all');
+    setWirPresenceFilter('all');
+    setPanelFilter('all');
     setLocationFilter('all');
-    setStageFilter('all');
 
     // Expand any collapsed ancestors
     const ancestors: string[] = [];
@@ -203,27 +260,85 @@ export function SystemTreeView({
     return () => window.clearTimeout(timer);
   }, [highlightedComponentId, highlightedTestId, compById, system.components, visibleLimit]);
 
-  // Collect distinct locations & stage names for filters and matrix columns
+  // Collect distinct locations, panels, subStatuses, reviewCodes, & counts
   const distinctLocations = useMemo(() => {
-    const set = new Set<string>();
+    const counts = new Map<string, number>();
     for (const c of system.components) {
-      if (c.location?.trim()) set.add(c.location.trim());
+      const loc = c.location?.trim();
+      if (loc) counts.set(loc, (counts.get(loc) ?? 0) + 1);
     }
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
+    return Array.from(counts.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  }, [system.components]);
+
+  const distinctPanels = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const c of system.components) {
+      const p = c.parentCode?.trim();
+      if (p) counts.set(p, (counts.get(p) ?? 0) + 1);
+    }
+    return Array.from(counts.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  }, [system.components]);
+
+  const distinctSubStatuses = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const c of system.components) {
+      for (const t of c.tests) {
+        if (t.subStatus?.trim()) {
+          const s = t.subStatus.trim();
+          counts.set(s, (counts.get(s) ?? 0) + 1);
+        }
+      }
+    }
+    return Array.from(counts.entries()).sort((a, b) => a[0].localeCompare(b[0]));
   }, [system.components]);
 
   const stageColumns = useMemo(() => {
-    const seen = new Map<string, { key: string; name: string; order: number }>();
+    const seen = new Map<string, { key: string; name: string; order: number; count: number }>();
     for (const c of system.components) {
       for (const t of c.tests) {
         const key = t.templateId || t.name;
-        if (!seen.has(key)) {
-          seen.set(key, { key, name: t.name, order: t.order });
+        const prev = seen.get(key);
+        if (!prev) {
+          seen.set(key, { key, name: t.name, order: t.order, count: 1 });
+        } else {
+          prev.count += 1;
         }
       }
     }
     return Array.from(seen.values()).sort((a, b) => a.order - b.order);
   }, [system.components]);
+
+  const filterCounts = useMemo(() => {
+    const statusCounts: Record<string, number> = {
+      remaining: 0,
+      not_started: 0,
+      ready: 0,
+      in_progress: 0,
+      passed: 0,
+      failed: 0,
+      na: 0,
+      blocked: 0,
+    };
+    let hasWir = 0;
+    let noWir = 0;
+    const reviewCounts: Record<string, number> = { A: 0, B: 0, C: 0, D: 0, none: 0 };
+
+    for (const c of system.components) {
+      const ce = evaluation.components[c.id];
+      if (ce?.isBlocked) statusCounts.blocked += 1;
+      if (c.tests.some((t) => t.status !== 'passed' && t.status !== 'na')) statusCounts.remaining += 1;
+      for (const key of ['not_started', 'ready', 'in_progress', 'passed', 'failed', 'na']) {
+        if (c.tests.some((t) => t.status === key)) statusCounts[key] += 1;
+      }
+      if (c.tests.some((t) => Boolean(t.wirNumber?.trim()))) hasWir += 1;
+      else noWir += 1;
+      for (const rc of ['A', 'B', 'C', 'D']) {
+        if (c.tests.some((t) => t.reviewCode === rc)) reviewCounts[rc] += 1;
+      }
+      if (c.tests.every((t) => !t.reviewCode)) reviewCounts.none += 1;
+    }
+    return { statusCounts, hasWir, noWir, reviewCounts };
+  }, [system.components, evaluation.components]);
 
   // Filter components
   const filteredComponents = useMemo(() => {
@@ -231,43 +346,48 @@ export function SystemTreeView({
     return system.components.filter((comp) => {
       const compEval = evaluation.components[comp.id];
 
-      if (locationFilter !== 'all' && comp.location.trim() !== locationFilter) {
-        return false;
-      }
+      if (locationFilter !== 'all' && comp.location.trim() !== locationFilter) return false;
+      if (panelFilter !== 'all' && (comp.parentCode ?? '').trim() !== panelFilter) return false;
 
-      if (stageFilter !== 'all') {
-        const hasStage = comp.tests.some(
-          (t) => (t.templateId || t.name) === stageFilter
-        );
+      if (selectedStages.length > 0) {
+        const hasStage = comp.tests.some((t) => selectedStages.includes(t.templateId || t.name));
         if (!hasStage) return false;
       }
 
-      if (statusFilter !== 'all') {
-        if (statusFilter === 'blocked') {
-          if (!compEval?.isBlocked) return false;
-        } else if (statusFilter === 'remaining') {
-          const hasRemaining = comp.tests.some(
-            (t) =>
-              (stageFilter === 'all' || (t.templateId || t.name) === stageFilter) &&
-              t.status !== 'passed' &&
-              t.status !== 'na'
-          );
-          if (!hasRemaining) return false;
-        } else if (statusFilter === 'failed') {
-          const hasFailed = comp.tests.some(
-            (t) =>
-              (stageFilter === 'all' || (t.templateId || t.name) === stageFilter) &&
-              (t.status === 'failed' || t.status === 'retest')
-          );
-          if (!hasFailed) return false;
-        } else {
-          const matchesStatus = comp.tests.some(
-            (t) =>
-              (stageFilter === 'all' || (t.templateId || t.name) === stageFilter) &&
-              t.status === statusFilter
-          );
-          if (!matchesStatus) return false;
+      const relevantTests =
+        selectedStages.length > 0
+          ? comp.tests.filter((t) => selectedStages.includes(t.templateId || t.name))
+          : comp.tests;
+
+      if (selectedStatuses.length > 0) {
+        const matchesAnyStatus = selectedStatuses.some((st) => {
+          if (st === 'blocked') return Boolean(compEval?.isBlocked);
+          if (st === 'remaining') {
+            return relevantTests.some((t) => t.status !== 'passed' && t.status !== 'na');
+          }
+          return relevantTests.some((t) => t.status === st);
+        });
+        if (!matchesAnyStatus) return false;
+      }
+
+      if (subStatusFilter !== 'all') {
+        if (!relevantTests.some((t) => (t.subStatus ?? '').trim() === subStatusFilter)) {
+          return false;
         }
+      }
+
+      if (reviewCodeFilter !== 'all') {
+        if (reviewCodeFilter === 'none') {
+          if (!relevantTests.every((t) => !t.reviewCode)) return false;
+        } else if (!relevantTests.some((t) => t.reviewCode === reviewCodeFilter)) {
+          return false;
+        }
+      }
+
+      if (wirPresenceFilter === 'has_wir') {
+        if (!relevantTests.some((t) => Boolean(t.wirNumber?.trim()))) return false;
+      } else if (wirPresenceFilter === 'no_wir') {
+        if (relevantTests.some((t) => Boolean(t.wirNumber?.trim()))) return false;
       }
 
       if (!q) return true;
@@ -288,9 +408,13 @@ export function SystemTreeView({
     system.components,
     evaluation.components,
     searchQuery,
-    statusFilter,
+    selectedStatuses,
+    selectedStages,
+    subStatusFilter,
+    reviewCodeFilter,
+    wirPresenceFilter,
+    panelFilter,
     locationFilter,
-    stageFilter,
   ]);
 
   // Build parent -> children tree structure from filtered components
@@ -313,15 +437,28 @@ export function SystemTreeView({
 
   const hasActiveFilters =
     searchQuery.trim() !== '' ||
-    statusFilter !== 'all' ||
-    locationFilter !== 'all' ||
-    stageFilter !== 'all';
+    selectedStatuses.length > 0 ||
+    selectedStages.length > 0 ||
+    subStatusFilter !== 'all' ||
+    reviewCodeFilter !== 'all' ||
+    wirPresenceFilter !== 'all' ||
+    panelFilter !== 'all' ||
+    locationFilter !== 'all';
 
   const clearFilters = () => {
     setSearchQuery('');
-    setStatusFilter('all');
+    setSelectedStatuses([]);
+    setSelectedStages([]);
+    setSubStatusFilter('all');
+    setReviewCodeFilter('all');
+    setWirPresenceFilter('all');
+    setPanelFilter('all');
     setLocationFilter('all');
-    setStageFilter('all');
+  };
+
+  const toggleMultiFilter = (list: string[], val: string, setter: (v: string[]) => void) => {
+    setVisibleLimit(PAGE_SIZE);
+    setter(list.includes(val) ? list.filter((x) => x !== val) : [...list, val]);
   };
 
   const openEditor = (component: ComponentItem, test: ComponentTest, presetStatus?: TestStatus) => {
@@ -912,10 +1049,10 @@ export function SystemTreeView({
         </div>
       </section>
 
-      {/* Sticky Filter Bar */}
-      <section className="sticky top-[64px] z-20 bg-[#F5F5F7]/95 backdrop-blur-md py-2.5 border-b border-black/[0.06]">
+      {/* Sticky Multi-Filter Bar */}
+      <section className="sticky top-[64px] z-20 bg-[#F5F5F7]/95 backdrop-blur-md py-2.5 border-b border-black/[0.06] space-y-2">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative flex-1 min-w-[200px]">
+          <div className="relative flex-1 min-w-[180px]">
             <Search className="w-4 h-4 text-[#86868B] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
@@ -924,28 +1061,76 @@ export function SystemTreeView({
                 setSearchQuery(e.target.value);
                 setVisibleLimit(PAGE_SIZE);
               }}
-              placeholder="ابحث بالكود، الاسم، الموقع، أو الملاحظة..."
-              className="w-full min-h-[40px] pr-10 pl-3 rounded-xl bg-white border border-black/[0.08] text-xs sm:text-sm"
+              placeholder="بحث بالكود أو الاسم"
+              className="w-full min-h-[38px] pr-10 pl-3 rounded-xl bg-white border border-black/[0.08] text-xs"
             />
           </div>
 
           <select
-            value={statusFilter}
+            value={wirPresenceFilter}
             onChange={(e) => {
-              setStatusFilter(e.target.value as StatusFilter);
+              setWirPresenceFilter(e.target.value as 'all' | 'has_wir' | 'no_wir');
               setVisibleLimit(PAGE_SIZE);
             }}
-            className="min-h-[40px] px-3 rounded-xl bg-white border border-black/[0.08] text-xs font-semibold text-[#1D1D1F]"
+            className="min-h-[38px] px-2.5 rounded-xl bg-white border border-black/[0.08] text-xs font-semibold"
           >
-            <option value="all">كل الحالات ({system.components.length})</option>
-            <option value="remaining">المتبقي (غير مكتمل)</option>
-            <option value="not_started">لم يبدأ</option>
-            <option value="ready">جاهز</option>
-            <option value="in_progress">قيد التنفيذ</option>
-            <option value="passed">ناجح / مكتمل</option>
-            <option value="failed">راسب / إعادة</option>
-            <option value="blocked">محجوب</option>
+            <option value="all">WIR: الكل</option>
+            <option value="has_wir">فيه WIR ({filterCounts.hasWir})</option>
+            <option value="no_wir">بدون WIR ({filterCounts.noWir})</option>
           </select>
+
+          <select
+            value={reviewCodeFilter}
+            onChange={(e) => {
+              setReviewCodeFilter(e.target.value);
+              setVisibleLimit(PAGE_SIZE);
+            }}
+            className="min-h-[38px] px-2.5 rounded-xl bg-white border border-black/[0.08] text-xs font-semibold"
+          >
+            <option value="all">كود المراجعة: الكل</option>
+            {(['A', 'B', 'C', 'D'] as const).map((rc) => (
+              <option key={rc} value={rc}>
+                Code {rc} ({filterCounts.reviewCounts[rc]})
+              </option>
+            ))}
+            <option value="none">بدون كود ({filterCounts.reviewCounts.none})</option>
+          </select>
+
+          {distinctSubStatuses.length > 0 && (
+            <select
+              value={subStatusFilter}
+              onChange={(e) => {
+                setSubStatusFilter(e.target.value);
+                setVisibleLimit(PAGE_SIZE);
+              }}
+              className="min-h-[38px] px-2.5 rounded-xl bg-white border border-black/[0.08] text-xs font-semibold"
+            >
+              <option value="all">النوع الأصلي: الكل</option>
+              {distinctSubStatuses.map(([sub, cnt]) => (
+                <option key={sub} value={sub}>
+                  {sub} ({cnt})
+                </option>
+              ))}
+            </select>
+          )}
+
+          {distinctPanels.length > 0 && (
+            <select
+              value={panelFilter}
+              onChange={(e) => {
+                setPanelFilter(e.target.value);
+                setVisibleLimit(PAGE_SIZE);
+              }}
+              className="min-h-[38px] px-2.5 rounded-xl bg-white border border-black/[0.08] text-xs font-semibold"
+            >
+              <option value="all">اللوحة: الكل ({distinctPanels.length})</option>
+              {distinctPanels.map(([p, cnt]) => (
+                <option key={p} value={p}>
+                  {p} ({cnt})
+                </option>
+              ))}
+            </select>
+          )}
 
           {distinctLocations.length > 0 && (
             <select
@@ -954,30 +1139,12 @@ export function SystemTreeView({
                 setLocationFilter(e.target.value);
                 setVisibleLimit(PAGE_SIZE);
               }}
-              className="min-h-[40px] px-3 rounded-xl bg-white border border-black/[0.08] text-xs font-semibold text-[#1D1D1F]"
+              className="min-h-[38px] px-2.5 rounded-xl bg-white border border-black/[0.08] text-xs font-semibold"
             >
-              <option value="all">كل المواقع ({distinctLocations.length})</option>
-              {distinctLocations.map((loc) => (
+              <option value="all">الموقع: الكل ({distinctLocations.length})</option>
+              {distinctLocations.map(([loc, cnt]) => (
                 <option key={loc} value={loc}>
-                  {loc}
-                </option>
-              ))}
-            </select>
-          )}
-
-          {stageColumns.length > 1 && (
-            <select
-              value={stageFilter}
-              onChange={(e) => {
-                setStageFilter(e.target.value);
-                setVisibleLimit(PAGE_SIZE);
-              }}
-              className="min-h-[40px] px-3 rounded-xl bg-white border border-black/[0.08] text-xs font-semibold text-[#1D1D1F]"
-            >
-              <option value="all">كل المراحل</option>
-              {stageColumns.map((st) => (
-                <option key={st.key} value={st.key}>
-                  {st.name}
+                  {loc} ({cnt})
                 </option>
               ))}
             </select>
@@ -987,11 +1154,66 @@ export function SystemTreeView({
             <button
               type="button"
               onClick={clearFilters}
-              className="inline-flex items-center gap-1 min-h-[40px] px-3 rounded-xl bg-white border border-black/[0.08] text-xs font-semibold text-[#C81E1E]"
+              className="inline-flex items-center gap-1 min-h-[38px] px-3 rounded-xl bg-white border border-black/[0.08] text-xs font-semibold text-[#C81E1E]"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>مسح ({filteredComponents.length})</span>
             </button>
+          )}
+        </div>
+
+        {/* Multi-select Status & Stage Chips with Counts */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(
+            [
+              { key: 'remaining', label: 'المتبقي' },
+              { key: 'not_started', label: 'لم يبدأ' },
+              { key: 'ready', label: 'جاهز' },
+              { key: 'in_progress', label: 'قيد التنفيذ' },
+              { key: 'passed', label: 'ناجح' },
+              { key: 'failed', label: 'راسب' },
+              { key: 'na', label: 'N/A' },
+              { key: 'blocked', label: 'محجوب' },
+            ] as const
+          ).map((st) => {
+            const active = selectedStatuses.includes(st.key);
+            return (
+              <button
+                key={st.key}
+                type="button"
+                onClick={() => toggleMultiFilter(selectedStatuses, st.key, setSelectedStatuses)}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${
+                  active
+                    ? 'bg-[#1D1D1F] text-white border-[#1D1D1F]'
+                    : 'bg-white text-[#6E6E73] border-black/[0.08] hover:text-[#1D1D1F]'
+                }`}
+              >
+                {st.label} ({filterCounts.statusCounts[st.key] ?? 0})
+              </button>
+            );
+          })}
+
+          {stageColumns.length > 1 && (
+            <>
+              <span className="text-black/20 mx-0.5">|</span>
+              {stageColumns.map((col) => {
+                const active = selectedStages.includes(col.key);
+                return (
+                  <button
+                    key={col.key}
+                    type="button"
+                    onClick={() => toggleMultiFilter(selectedStages, col.key, setSelectedStages)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${
+                      active
+                        ? 'bg-[#0066CC] text-white border-[#0066CC]'
+                        : 'bg-white text-[#6E6E73] border-black/[0.08] hover:text-[#1D1D1F]'
+                    }`}
+                  >
+                    {col.name} ({col.count})
+                  </button>
+                );
+              })}
+            </>
           )}
         </div>
       </section>
