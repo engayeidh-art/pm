@@ -77,7 +77,6 @@ function computeComponentNextAction(
   const failedTest = sortedTests.find(
     (t) =>
       t.status === 'failed' ||
-      t.status === 'retest' ||
       t.reviewCode === 'C' ||
       t.reviewCode === 'D'
   );
@@ -107,7 +106,7 @@ function computeComponentNextAction(
   }
 
   // 3. Invited / Waiting Consultant Reply
-  const invitedTest = sortedTests.find((t) => t.status === 'invited' || t.status === 'done');
+  const invitedTest = sortedTests.find((t) => t.status === 'in_progress');
   if (invitedTest) {
     return {
       tone: 'pending',

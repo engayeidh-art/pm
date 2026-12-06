@@ -560,7 +560,7 @@ export function GlobalSearchModal({
               setQuery(e.target.value);
               setMobileDetailOpen(false);
             }}
-            placeholder="ابحث بأي كود أو اسم جهاز، نظام (LCP، EVC، CBS)، رقم WIR، أو اختبار (Megger، ATP2)..."
+            placeholder="بحث"
             className="flex-1 min-h-[44px] bg-transparent text-sm sm:text-base text-[#1D1D1F] placeholder:text-[#86868B] focus:outline-none"
           />
           {query && (

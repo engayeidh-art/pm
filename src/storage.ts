@@ -1,7 +1,9 @@
 import { Project, ProjectTemplate } from './types';
 
 /**
- * Isolated Persistence Layer (IndexedDB today; swappable to Cloudflare Worker + R2 tomorrow).
+ * Isolated Persistence Layer: IndexedDB (offline-first) + server sync to the Cloudflare Worker (KV).
+ * Server sync (see worker/index.js): every local write is queued and pushed to /api/sync/<store>/<id>;
+ * on boot (loadProjects) pending writes are flushed, then the server is pulled.
  * UI screens must never interact with IndexedDB or localStorage directly — always go through this module.
  */
 
@@ -141,6 +143,7 @@ async function idbDelete(storeName: string, key: string): Promise<void> {
 // --- Projects API ---
 
 export async function loadProjects(): Promise<Project[]> {
+  await syncOnBoot();
   const projects = await idbGetAll<Project>(STORES.PROJECTS);
   return projects.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
 }
@@ -155,6 +158,7 @@ export async function saveProject(project: Project): Promise<void> {
     updatedAt: new Date().toISOString(),
   };
   await idbPut(STORES.PROJECTS, updated as unknown as Record<string, unknown>, updated.id);
+  queueSync('projects', updated.id, 'put');
 }
 
 export async function deleteProject(projectId: string): Promise<void> {
@@ -164,6 +168,8 @@ export async function deleteProject(projectId: string): Promise<void> {
     idbDelete(STORES.FILE_HANDLES, projectId),
     idbDelete(STORES.WORKBOOKS, projectId),
   ]);
+  queueSync('projects', projectId, 'del');
+  queueSync('workbooks', projectId, 'del');
 }
 
 // --- Project Templates API ---
@@ -186,10 +192,12 @@ export async function saveTemplate(template: ProjectTemplate): Promise<void> {
     updatedAt: now,
   };
   await idbPut(STORES.TEMPLATES, updated as unknown as Record<string, unknown>, updated.id);
+  queueSync('templates', updated.id, 'put');
 }
 
 export async function deleteTemplate(templateId: string): Promise<void> {
   await idbDelete(STORES.TEMPLATES, templateId);
+  queueSync('templates', templateId, 'del');
 }
 
 // --- Linked Excel File Handles API ---
@@ -210,6 +218,7 @@ export async function removeFileHandle(projectId: string): Promise<void> {
 
 export async function saveOriginalWorkbook(record: StoredWorkbookRecord): Promise<void> {
   await idbPut(STORES.WORKBOOKS, record as unknown as Record<string, unknown>, record.projectId);
+  queueSync('workbooks', record.projectId, 'put');
 }
 
 export async function loadOriginalWorkbook(projectId: string): Promise<StoredWorkbookRecord | undefined> {
@@ -397,48 +406,251 @@ export function mergeProjectsTestByTest(
   return merged;
 }
 
+/**
+ * Manual "sync now": adapter onto the deployed per-object /api/sync/<store>/<id> layer
+ * (auth worker + KV). Flushes queued writes, then pulls; projects changed on both sides
+ * are merged test-by-test before being written locally and re-queued for push.
+ */
 export async function syncWithApiSync(
-  localProjects: Project[]
+  _localProjects: Project[]
 ): Promise<{ projects: Project[]; syncedAt: string } | null> {
-  const deletedIds = await getDeletedProjectIds();
+  bootSynced = null;
+  await pullFromServer();
+  if (lastSyncError) throw new Error(`تعذرت المزامنة (${lastSyncError})`);
+  await setPendingCloudSync(Object.keys(readPending()).length > 0);
+  const projects = await idbGetAll<Project>(STORES.PROJECTS);
+  return { projects, syncedAt: new Date().toISOString() };
+}
 
-  // Pull from existing /api/sync behind the deployed password gate
-  const getRes = await fetch('/api/sync', {
-    method: 'GET',
-    credentials: 'include',
+// ---------------------------------------------------------------------------
+// Server sync (Cloudflare Worker + KV). Offline-first: IndexedDB stays the source the UI reads.
+// ---------------------------------------------------------------------------
+
+type SyncStore = 'projects' | 'templates' | 'workbooks';
+type SyncOp = 'put' | 'del';
+
+const SYNC_API = '/api/sync';
+const PENDING_KEY = 'madar_sync_pending_v1';
+const SYNC_HEADERS = { 'X-Requested-With': 'madar' };
+const STORE_NAME: Record<SyncStore, string> = {
+  projects: STORES.PROJECTS,
+  templates: STORES.TEMPLATES,
+  workbooks: STORES.WORKBOOKS,
+};
+
+function readPending(): Record<string, SyncOp> {
+  try {
+    return JSON.parse(localStorage.getItem(PENDING_KEY) || '{}') as Record<string, SyncOp>;
+  } catch {
+    return {};
+  }
+}
+function writePending(p: Record<string, SyncOp>): void {
+  try {
+    localStorage.setItem(PENDING_KEY, JSON.stringify(p));
+  } catch {
+    // ignore quota / private mode
+  }
+}
+
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+let flushing: Promise<void> | null = null;
+let lastSyncError: string | null = null;
+
+export function getLastSyncError(): string | null {
+  return lastSyncError;
+}
+
+function queueSync(store: SyncStore, id: string, op: SyncOp): void {
+  if (typeof window === 'undefined' || typeof fetch === 'undefined') return;
+  const pending = readPending();
+  pending[`${store}:${id}`] = op;
+  writePending(pending);
+  if (flushTimer) clearTimeout(flushTimer);
+  flushTimer = setTimeout(() => void flushPending(), 1500);
+}
+
+function toBase64(buf: ArrayBuffer): string {
+  const bytes = new Uint8Array(buf);
+  let bin = '';
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + step));
+  }
+  return btoa(bin);
+}
+function fromBase64(b64: string): ArrayBuffer {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out.buffer;
+}
+
+async function remoteFetch(path: string, init: RequestInit = {}, timeoutMs = 15000): Promise<Response | null> {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${SYNC_API}${path}`, {
+      ...init,
+      credentials: 'same-origin',
+      headers: { ...SYNC_HEADERS, ...(init.headers || {}) },
+      signal: ctrl.signal,
+    });
+    if (res.status === 401) {
+      lastSyncError = 'unauthorized';
+      return null;
+    }
+    return res;
+  } catch (err) {
+    lastSyncError = err instanceof Error ? err.message : 'network';
+    return null;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+/** Builds the JSON body + updatedAt for one local record, or null if it no longer exists locally. */
+async function buildPayload(store: SyncStore, id: string): Promise<{ body: string; updatedAt: string } | null> {
+  if (store === 'workbooks') {
+    const rec = await idbGet<StoredWorkbookRecord>(STORES.WORKBOOKS, id);
+    if (!rec) return null;
+    const { backupBuffer: _b, backupFileName: _n, buffer, ...rest } = rec;
+    return { body: JSON.stringify({ ...rest, b64: toBase64(buffer) }), updatedAt: rec.updatedAt || new Date().toISOString() };
+  }
+  const rec = await idbGet<Record<string, unknown>>(STORE_NAME[store], id);
+  if (!rec) return null;
+  const updatedAt = (rec.updatedAt as string) || (rec.createdAt as string) || new Date().toISOString();
+  return { body: JSON.stringify(rec), updatedAt };
+}
+
+export function flushPending(): Promise<void> {
+  if (flushing) return flushing;
+  flushing = (async () => {
+    const pending = readPending();
+    for (const [key, op] of Object.entries(pending)) {
+      const sep = key.indexOf(':');
+      const store = key.slice(0, sep) as SyncStore;
+      const id = key.slice(sep + 1);
+      let res: Response | null = null;
+      if (op === 'del') {
+        res = await remoteFetch(`/${store}/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      } else {
+        const payload = await buildPayload(store, id);
+        if (!payload) {
+          res = await remoteFetch(`/${store}/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        } else {
+          res = await remoteFetch(`/${store}/${encodeURIComponent(id)}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json', 'X-Updated-At': payload.updatedAt },
+            body: payload.body,
+          });
+        }
+      }
+      if (!res) break; // offline / unauthorized: keep the queue, retry later
+      if (res.ok) {
+        lastSyncError = null;
+        const cur = readPending();
+        if (cur[key] === op) {
+          delete cur[key];
+          writePending(cur);
+        }
+      } else {
+        lastSyncError = `HTTP ${res.status}`;
+      }
+    }
+  })().finally(() => {
+    flushing = null;
   });
-  if (!getRes.ok) {
-    throw new Error(`تعذرت المزامنة (${getRes.status})`);
+  return flushing;
+}
+
+interface RemoteIndexItem {
+  store: SyncStore;
+  id: string;
+  updatedAt: string;
+  deleted: boolean;
+}
+
+let bootSynced: Promise<void> | null = null;
+function syncOnBoot(): Promise<void> {
+  if (typeof window === 'undefined' || typeof fetch === 'undefined') return Promise.resolve();
+  if (!bootSynced) {
+    bootSynced = pullFromServer().catch(() => {
+      // never block the app on sync problems
+    });
   }
-  const remotePayload = (await getRes.json()) as {
-    projects?: Project[];
-    deletedProjectIds?: string[];
-  };
-  const remoteProjects = Array.isArray(remotePayload.projects) ? remotePayload.projects : [];
-  const combinedDeleted = Array.from(
-    new Set([...deletedIds, ...(remotePayload.deletedProjectIds ?? [])])
-  );
+  return bootSynced;
+}
 
-  const mergedProjects = mergeProjectsTestByTest(localProjects, remoteProjects, combinedDeleted);
+async function pullFromServer(): Promise<void> {
+  await flushPending();
+  const res = await remoteFetch('/index', {}, 8000);
+  if (!res || !res.ok) return;
+  const { items } = (await res.json()) as { items: RemoteIndexItem[] };
+  const pending = readPending();
+  const remote = new Map(items.map((i) => [`${i.store}:${i.id}`, i]));
 
-  const putRes = await fetch('/api/sync', {
-    method: 'PUT',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      projects: mergedProjects,
-      deletedProjectIds: combinedDeleted,
-    }),
+  for (const store of ['projects', 'templates', 'workbooks'] as SyncStore[]) {
+    const locals = await idbGetAll<Record<string, unknown>>(STORE_NAME[store]);
+    const localMap = new Map<string, Record<string, unknown>>();
+    for (const l of locals) localMap.set(String(store === 'workbooks' ? l.projectId : l.id), l);
+
+    // Server -> local
+    for (const item of items.filter((i) => i.store === store)) {
+      const key = `${store}:${item.id}`;
+      if (pending[key]) continue; // local change not yet pushed wins for now
+      const local = localMap.get(item.id);
+      const localStamp = local ? String(local.updatedAt || local.createdAt || '') : '';
+      if (item.deleted) {
+        if (local && localStamp <= item.updatedAt) {
+          await idbDelete(STORE_NAME[store], item.id);
+          if (store === 'projects') await idbDelete(STORES.FILE_HANDLES, item.id);
+        }
+        continue;
+      }
+      if (local && localStamp >= item.updatedAt) continue;
+      const r = await remoteFetch(`/${store}/${encodeURIComponent(item.id)}`);
+      if (!r || !r.ok) continue;
+      const data = (await r.json()) as Record<string, unknown>;
+      if (store === 'templates' && !data.updatedAt) {
+        data.updatedAt = data.createdAt || new Date().toISOString();
+      }
+      if (store === 'projects' && local) {
+        const [mergedProj] = mergeProjectsTestByTest([local as unknown as Project], [data as unknown as Project]);
+        if (mergedProj) {
+          const out = { ...mergedProj, updatedAt: item.updatedAt } as unknown as Record<string, unknown>;
+          await idbPut(STORES.PROJECTS, out, item.id);
+          continue;
+        }
+      }
+      if (store === 'workbooks') {
+        const { b64, ...rest } = data as { b64: string } & Record<string, unknown>;
+        const prev = local as unknown as StoredWorkbookRecord | undefined;
+        const rec: StoredWorkbookRecord = {
+          ...(rest as unknown as StoredWorkbookRecord),
+          buffer: fromBase64(b64),
+          backupBuffer: prev?.backupBuffer,
+          backupFileName: prev?.backupFileName,
+        };
+        await idbPut(STORES.WORKBOOKS, rec as unknown as Record<string, unknown>, item.id);
+      } else {
+        await idbPut(STORE_NAME[store], data, item.id);
+      }
+    }
+
+    // Local -> server (first-time migration of data that only exists on this device)
+    for (const [id] of localMap) {
+      const key = `${store}:${id}`;
+      if (!remote.has(key) && !pending[key]) pending[key] = 'put';
+    }
+  }
+  writePending(pending);
+  if (Object.keys(pending).length) await flushPending();
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => void flushPending());
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden' && Object.keys(readPending()).length) void flushPending();
   });
-  if (!putRes.ok) {
-    throw new Error(`تعذر رفع التعديلات (${putRes.status})`);
-  }
-
-  const syncedAt = new Date().toISOString();
-  for (const p of mergedProjects) {
-    await idbPut(STORES.PROJECTS, p as unknown as Record<string, unknown>, p.id);
-  }
-  await setPendingCloudSync(false);
-
-  return { projects: mergedProjects, syncedAt };
 }

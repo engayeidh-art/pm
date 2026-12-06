@@ -185,7 +185,7 @@ export function SystemsView({
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="ابحث بالنظام، كود اللوحة، الكيبل، أو الموقع..."
+              placeholder="بحث"
               className="w-full min-h-[44px] pr-10 pl-4 rounded-2xl bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03),inset_0_0_0_1px_rgba(0,0,0,0.07)] text-sm text-[#1D1D1F] placeholder:text-[#86868B]"
             />
           </div>

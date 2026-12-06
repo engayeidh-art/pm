@@ -1011,7 +1011,7 @@ export default function App() {
     {
       key: 'schedule',
       label: 'الجدول الزمني',
-      mobileLabel: 'الجدول',
+      mobileLabel: 'الجدول الزمني',
       icon: <Calendar className="w-5 h-5" />,
       badge: scheduleEval?.overdueCount || 0,
       badgeTone: 'red',
@@ -1510,26 +1510,6 @@ export default function App() {
             );
           })}
 
-          {/* 5th Tab: More / Tools Drawer */}
-          <button
-            type="button"
-            onClick={() => setShowMobileMenu((v) => !v)}
-            className={`relative flex flex-col items-center justify-center min-h-[48px] rounded-xl transition-colors ${
-              showMobileMenu || ['attention', 'import', 'setup', 'export', 'projects'].includes(screen)
-                ? 'text-[#0055D4]'
-                : 'text-[#6E6E73]'
-            }`}
-          >
-            <div className="relative">
-              <Menu className="w-5 h-5" />
-              {evaluation && evaluation.totals.attentionCount > 0 ? (
-                <span className="absolute -top-1 -left-2 text-[10px] font-bold text-[#C81E1E] tabular-nums">
-                  {evaluation.totals.attentionCount}
-                </span>
-              ) : null}
-            </div>
-            <span className="text-[10px] font-semibold mt-0.5 whitespace-nowrap">المزيد</span>
-          </button>
         </div>
       </nav>
 

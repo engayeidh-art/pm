@@ -986,7 +986,7 @@ export function mergeImportIntoProject(
           let nextStatus = wStatusRaw ? parseStatusValue(wStatusRaw) : t.status;
           if (!wStatusRaw && wReview) {
             if (wReview === 'A' || wReview === 'B') nextStatus = 'passed';
-            else if (wReview === 'C') nextStatus = 'retest';
+            else if (wReview === 'C') nextStatus = 'failed';
             else if (wReview === 'D') nextStatus = 'failed';
           }
 

@@ -1451,7 +1451,7 @@ export function SystemTreeView({
                 type="text"
                 value={bulkNote}
                 onChange={(e) => setBulkNote(e.target.value)}
-                placeholder="ملاحظة اختيارية..."
+                placeholder="ملاحظة"
                 className="min-h-[34px] px-2.5 rounded-lg bg-white/10 text-white placeholder:text-white/50 text-xs border border-white/15 w-36"
               />
             </div>

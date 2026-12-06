@@ -103,6 +103,26 @@ export function TodayView({
     [evaluation.failedOrRetest, q]
   );
 
+  const attentionGroups = useMemo(() => {
+    const realFailed = failedItems.filter(
+      (i) => i.test.status === 'failed' || i.test.status === 'retest'
+    );
+    const codeC = failedItems.filter(
+      (i) => i.test.status !== 'failed' && i.test.status !== 'retest'
+    );
+    const groups: { key: string; title: string; empty: string; items: typeof failedItems }[] = [];
+    if (realFailed.length > 0) {
+      groups.push({ key: 'failed', title: 'راسب', empty: 'لا توجد فحوص راسبة.', items: realFailed });
+    }
+    groups.push({
+      key: 'codec',
+      title: 'Code C / بانتظار إعادة تقديم',
+      empty: 'لا توجد فحوص Code C.',
+      items: codeC,
+    });
+    return groups;
+  }, [failedItems]);
+
   // 3. Blocked items
   const blockedItems = useMemo(
     () =>
@@ -294,19 +314,20 @@ export function TodayView({
             )}
           </section>
 
-          {/* 2. Failed waiting re-inspection */}
-          <section className="space-y-2.5">
+          {/* 2. Failed (real) and Code C / waiting resubmission */}
+          {attentionGroups.map((grp) => (
+          <section key={grp.key} className="space-y-2.5">
             <h2 className="text-sm font-bold text-[#C81E1E] flex items-center gap-1.5">
               <AlertTriangle className="w-4 h-4" />
-              <span>راسب ينتظر إعادة فحص ({failedItems.length})</span>
+              <span>{grp.title} ({grp.items.length})</span>
             </h2>
-            {failedItems.length === 0 ? (
+            {grp.items.length === 0 ? (
               <div className="bg-white rounded-2xl border border-black/[0.06] p-4 text-xs text-[#6E6E73]">
-                لا توجد فحوص راسبة.
+                {grp.empty}
               </div>
             ) : (
               <div className="space-y-2">
-                {failedItems.slice(0, 40).map((item) => (
+                {grp.items.slice(0, 40).map((item) => (
                   <div
                     key={item.test.id}
                     className="bg-white rounded-2xl border border-[#C81E1E]/20 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
@@ -353,6 +374,7 @@ export function TodayView({
               </div>
             )}
           </section>
+          ))}
 
           {/* 3. Blocked */}
           {blockedItems.length > 0 && (

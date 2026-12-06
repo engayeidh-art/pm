@@ -50,27 +50,26 @@ const SECTION_TABS: { key: SetupSection; label: string }[] = [
 const MAPPING_FIELDS: {
   key: Exclude<keyof ExcelColumnMapping, 'testColumns'>;
   label: string;
-  hint: string;
 }[] = [
-  { key: 'system', label: 'النظام (System)', hint: 'مثال: LCP, EVC' },
-  { key: 'type', label: 'نوع العنصر (Type)', hint: 'Panel / Cable / Device / Loop / Bulk' },
-  { key: 'code', label: 'الكود الفريد (Tag/Code)', hint: 'المعرّف المستخدم في الدمج وعدم التكرار' },
-  { key: 'name', label: 'الاسم / الوصف (Name)', hint: 'وصف اللوحة أو الكيبل أو الجهاز' },
-  { key: 'parent', label: 'الأب / مصدر التغذية (Fed From)', hint: 'كود اللوحة أو اللوب المغذي' },
-  { key: 'loop', label: 'اللوب (Loop)', hint: 'رقم أو كود الدائرة إن وجد' },
-  { key: 'location', label: 'الموقع (Location)', hint: 'الدور / الغرفة / القطاع' },
-  { key: 'qty', label: 'الكمية المخططة (Qty)', hint: 'لعناصر الكميات Bulk' },
-  { key: 'installedQty', label: 'الكمية المنفذة (Installed)', hint: 'اختياري' },
-  { key: 'testedQty', label: 'الكمية المختبرة (Tested)', hint: 'اختياري' },
-  { key: 'unit', label: 'الوحدة (Unit)', hint: 'م، عدد، م²' },
-  { key: 'status', label: 'الحالة العامة (Status)', hint: 'Passed / Ready / Failed...' },
-  { key: 'wir', label: 'رقم الدعوة (WIR)', hint: 'WIR-EL-101' },
-  { key: 'reviewCode', label: 'كود المراجعة (Review Code)', hint: 'A / B / C / D' },
-  { key: 'testDate', label: 'تاريخ الاختبار (Test Date)', hint: 'YYYY-MM-DD' },
-  { key: 'plannedStart', label: 'البداية المخططة (Planned Start)', hint: 'YYYY-MM-DD للجدول الزمني' },
-  { key: 'plannedFinish', label: 'النهاية المخططة (Planned Finish)', hint: 'YYYY-MM-DD للجدول الزمني' },
-  { key: 'dependsOn', label: 'الارتباط (Depends On)', hint: 'كود نظام أو عنصر يعتمد عليه' },
-  { key: 'note', label: 'الملاحظات (Note)', hint: 'ملاحظات المهندس أو الاستشاري' },
+  { key: 'system', label: 'النظام (System)' },
+  { key: 'type', label: 'نوع العنصر (Type)' },
+  { key: 'code', label: 'الكود الفريد (Tag/Code)' },
+  { key: 'name', label: 'الاسم / الوصف (Name)' },
+  { key: 'parent', label: 'الأب / مصدر التغذية (Fed From)' },
+  { key: 'loop', label: 'اللوب (Loop)' },
+  { key: 'location', label: 'الموقع (Location)' },
+  { key: 'qty', label: 'الكمية المخططة (Qty)' },
+  { key: 'installedQty', label: 'الكمية المنفذة (Installed)' },
+  { key: 'testedQty', label: 'الكمية المختبرة (Tested)' },
+  { key: 'unit', label: 'الوحدة (Unit)' },
+  { key: 'status', label: 'الحالة العامة (Status)' },
+  { key: 'wir', label: 'رقم الدعوة (WIR)' },
+  { key: 'reviewCode', label: 'كود المراجعة (Review Code)' },
+  { key: 'testDate', label: 'تاريخ الاختبار (Test Date)' },
+  { key: 'plannedStart', label: 'البداية المخططة (Planned Start)' },
+  { key: 'plannedFinish', label: 'النهاية المخططة (Planned Finish)' },
+  { key: 'dependsOn', label: 'الارتباط (Depends On)' },
+  { key: 'note', label: 'الملاحظات (Note)' },
 ];
 
 export function ProjectSetupView({
@@ -528,7 +527,7 @@ export function ProjectSetupView({
                 type="text"
                 value={newTypeName}
                 onChange={(e) => setNewTypeName(e.target.value)}
-                placeholder="مثال: محول جهد، قاطع رئيسي..."
+                placeholder="اسم النوع"
                 className="sm:col-span-2 min-h-[44px] px-3.5 rounded-xl bg-[#F5F5F7] border border-black/[0.08] text-sm"
               />
               <select
@@ -698,14 +697,14 @@ export function ProjectSetupView({
                 type="text"
                 value={newTestName}
                 onChange={(e) => setNewTestName(e.target.value)}
-                placeholder="اسم الاختبار (مثال: Hi-Pot Test)"
+                placeholder="اسم الاختبار"
                 className="sm:col-span-2 min-h-[44px] px-3.5 rounded-xl bg-[#F5F5F7] border border-black/[0.08] text-sm"
               />
               <input
                 type="text"
                 value={newTestCode}
                 onChange={(e) => setNewTestCode(e.target.value)}
-                placeholder="عمود الإكسل (HiPot)"
+                placeholder="عمود الإكسل"
                 dir="ltr"
                 className="min-h-[44px] px-3.5 rounded-xl bg-[#F5F5F7] border border-black/[0.08] text-sm font-mono text-left"
               />
@@ -812,7 +811,7 @@ export function ProjectSetupView({
                     type="text"
                     value={newUnit}
                     onChange={(e) => setNewUnit(e.target.value)}
-                    placeholder="وحدة جديدة (م.ط، قطعة...)"
+                    placeholder="وحدة جديدة"
                     className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[#F5F5F7] border border-black/[0.08] text-sm"
                   />
                   <button
@@ -1156,7 +1155,7 @@ export function ProjectSetupView({
                     type="text"
                     value={depNote}
                     onChange={(e) => setDepNote(e.target.value)}
-                    placeholder="سبب الارتباط (اختياري)..."
+                    placeholder="سبب الارتباط"
                     className="min-h-[44px] px-3.5 rounded-xl bg-[#F5F5F7] border border-black/[0.08] text-sm"
                   />
                   <button
@@ -1229,7 +1228,7 @@ export function ProjectSetupView({
                     type="text"
                     value={project.setup.mapping[field.key] ?? ''}
                     onChange={(e) => handleUpdateMappingField(field.key, e.target.value)}
-                    placeholder={field.hint}
+                    placeholder={field.label}
                     className="w-full min-h-[44px] px-3 rounded-xl bg-[#F5F5F7] border border-black/[0.08] text-sm"
                   />
                 )}
@@ -1265,7 +1264,7 @@ export function ProjectSetupView({
                         type="text"
                         value={project.setup.mapping.testColumns[tpl.id] ?? ''}
                         onChange={(e) => handleUpdateTestColMapping(tpl.id, e.target.value)}
-                        placeholder={tpl.code}
+                        placeholder="عمود الإكسل"
                         dir="ltr"
                         className="w-full min-h-[44px] px-3 rounded-xl bg-[#F5F5F7] border border-black/[0.08] text-sm font-mono text-left"
                       />
@@ -1306,14 +1305,14 @@ export function ProjectSetupView({
                 required
                 value={tplName}
                 onChange={(e) => setTplName(e.target.value)}
-                placeholder="اسم القالب (مثال: قالب أبراج سكنية — كهرباء)"
+                placeholder="اسم القالب"
                 className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#F5F5F7] border border-black/[0.08] text-sm"
               />
               <textarea
                 rows={2}
                 value={tplDesc}
                 onChange={(e) => setTplDesc(e.target.value)}
-                placeholder="وصف مختصر للقالب..."
+                placeholder="وصف القالب"
                 className="w-full p-3.5 rounded-xl bg-[#F5F5F7] border border-black/[0.08] text-sm"
               />
               <button
