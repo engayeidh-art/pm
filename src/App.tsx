@@ -691,6 +691,69 @@ export default function App() {
     }));
   };
 
+  const handleClearScheduleDates = (systemId?: string) => {
+    handleUpdateProject((prev) => ({
+      ...prev,
+      systems: prev.systems.map((sys) => {
+        if (systemId && sys.id !== systemId) return sys;
+        return {
+          ...sys,
+          plannedStart: '',
+          plannedFinish: '',
+          components: sys.components.map((comp) => ({
+            ...comp,
+            plannedStart: '',
+            plannedFinish: '',
+            dirty: true,
+          })),
+        };
+      }),
+    }));
+  };
+
+  const handleBulkUpdateScheduleDates = (
+    updates: {
+      kind: 'system' | 'component';
+      systemId: string;
+      componentId?: string;
+      plannedStart: string;
+      plannedFinish: string;
+    }[]
+  ) => {
+    if (updates.length === 0) return;
+    const sysMap = new Map(
+      updates.filter((u) => u.kind === 'system').map((u) => [u.systemId, u])
+    );
+    const compMap = new Map(
+      updates
+        .filter((u) => u.kind === 'component' && u.componentId)
+        .map((u) => [u.componentId!, u])
+    );
+
+    handleUpdateProject((prev) => ({
+      ...prev,
+      systems: prev.systems.map((sys) => {
+        const sUpd = sysMap.get(sys.id);
+        return {
+          ...sys,
+          ...(sUpd
+            ? { plannedStart: sUpd.plannedStart, plannedFinish: sUpd.plannedFinish }
+            : {}),
+          components: sys.components.map((comp) => {
+            const cUpd = compMap.get(comp.id);
+            if (!cUpd) return comp;
+            return {
+              ...comp,
+              plannedStart: cUpd.plannedStart,
+              plannedFinish: cUpd.plannedFinish,
+              dirty: true,
+            };
+          }),
+        };
+      }),
+    }));
+  };
+
   const handleBulkUpdateTests = (
     updates: {
       systemId: string;
@@ -1231,6 +1294,8 @@ export default function App() {
               highlightedSystemId={highlightedSystemId}
               highlightedComponentId={highlightedComponentId}
               onUpdateScheduleDates={handleUpdateScheduleDates}
+              onBulkUpdateScheduleDates={handleBulkUpdateScheduleDates}
+              onClearScheduleDates={handleClearScheduleDates}
               onJumpToComponent={handleJumpToTarget}
             />
           )}

@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ArrowLeft,
   Calendar,
   ChevronDown,
   ChevronLeft,
   Lock,
-  Plus,
+  Trash2,
+  X,
 } from 'lucide-react';
 import { Project } from '../types';
 import {
@@ -14,6 +14,7 @@ import {
   ProjectScheduleEvaluation,
   ScheduleBarItem,
 } from '../engine/schedule';
+import { ModalPortal } from './ModalPortal';
 
 type ScheduleFilter = 'all' | 'critical' | 'overdue' | 'lookahead' | 'unscheduled' | 'blocked';
 type ZoomLevel = 'day' | 'week' | 'overview';
@@ -28,6 +29,16 @@ interface ScheduleViewProps {
     plannedStart: string,
     plannedFinish: string
   ) => void;
+  onBulkUpdateScheduleDates: (
+    updates: {
+      kind: 'system' | 'component';
+      systemId: string;
+      componentId?: string;
+      plannedStart: string;
+      plannedFinish: string;
+    }[]
+  ) => void;
+  onClearScheduleDates: (systemId?: string) => void;
   onJumpToComponent: (systemId: string, componentId?: string) => void;
   highlightedSystemId?: string | null;
   highlightedComponentId?: string | null;
@@ -45,6 +56,8 @@ export function ScheduleView({
   project,
   schedule,
   onUpdateScheduleDates,
+  onBulkUpdateScheduleDates,
+  onClearScheduleDates,
   onJumpToComponent,
   highlightedSystemId,
   highlightedComponentId,
@@ -54,6 +67,18 @@ export function ScheduleView({
   // Default: systems collapsed so initial render is instant even at 1,000+ items
   const [expandedSystems, setExpandedSystems] = useState<Set<string>>(new Set());
   const [visibleLimit, setVisibleLimit] = useState(ROW_WINDOW_SIZE);
+
+  // Clear dates modal
+  const [clearModalOpen, setClearModalOpen] = useState(false);
+  const [clearTargetSysId, setClearTargetSysId] = useState<string>('__all__');
+
+  // Bulk date editing
+  const [selectedRowIds, setSelectedRowIds] = useState<Set<string>>(new Set());
+  const [bulkMode, setBulkMode] = useState<'range' | 'spread' | 'shift'>('range');
+  const [bulkStart, setBulkStart] = useState<string>(schedule.todayIso);
+  const [bulkFinish, setBulkFinish] = useState<string>(addDays(schedule.todayIso, 5));
+  const [spreadPerDay, setSpreadPerDay] = useState<number>(10);
+  const [shiftDays, setShiftDays] = useState<number>(7);
 
   useEffect(() => {
     if (!highlightedComponentId && !highlightedSystemId) return;
@@ -145,6 +170,75 @@ export function ScheduleView({
 
   const paginatedRows = visibleRows.slice(0, visibleLimit);
 
+  const toggleSelectRow = (rowId: string) => {
+    setSelectedRowIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(rowId)) next.delete(rowId);
+      else next.add(rowId);
+      return next;
+    });
+  };
+
+  const toggleSelectAllVisible = () => {
+    const visibleIds = paginatedRows.map((r) => r.id);
+    const allSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedRowIds.has(id));
+    setSelectedRowIds(allSelected ? new Set() : new Set(visibleIds));
+  };
+
+  const handleApplyBulkDates = () => {
+    const selected = visibleRows.filter((r) => selectedRowIds.has(r.id));
+    if (selected.length === 0) return;
+
+    const updates: {
+      kind: 'system' | 'component';
+      systemId: string;
+      componentId?: string;
+      plannedStart: string;
+      plannedFinish: string;
+    }[] = [];
+
+    if (bulkMode === 'range') {
+      const safeFinish = diffDays(bulkStart, bulkFinish) >= 0 ? bulkFinish : bulkStart;
+      for (const r of selected) {
+        updates.push({
+          kind: r.kind,
+          systemId: r.systemId,
+          componentId: r.componentId,
+          plannedStart: bulkStart,
+          plannedFinish: safeFinish,
+        });
+      }
+    } else if (bulkMode === 'spread') {
+      const perDay = Math.max(1, spreadPerDay);
+      selected.forEach((r, idx) => {
+        const dayOffset = Math.floor(idx / perDay);
+        const d = addDays(bulkStart, dayOffset);
+        updates.push({
+          kind: r.kind,
+          systemId: r.systemId,
+          componentId: r.componentId,
+          plannedStart: d,
+          plannedFinish: d,
+        });
+      });
+    } else if (bulkMode === 'shift') {
+      for (const r of selected) {
+        const baseS = r.plannedStart || schedule.todayIso;
+        const baseF = r.plannedFinish || baseS;
+        updates.push({
+          kind: r.kind,
+          systemId: r.systemId,
+          componentId: r.componentId,
+          plannedStart: addDays(baseS, shiftDays),
+          plannedFinish: addDays(baseF, shiftDays),
+        });
+      }
+    }
+
+    onBulkUpdateScheduleDates(updates);
+    setSelectedRowIds(new Set());
+  };
+
   return (
     <div className="space-y-5">
       {/* Header */}
@@ -159,7 +253,15 @@ export function ScheduleView({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setClearModalOpen(true)}
+            className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-full bg-white border border-black/[0.08] text-xs font-semibold text-[#C81E1E] hover:bg-[#C81E1E]/[0.05]"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>مسح التواريخ</span>
+          </button>
           <div className="inline-flex p-1 rounded-full bg-black/[0.05]">
             {(
               [
@@ -252,6 +354,18 @@ export function ScheduleView({
             <div className="min-w-[920px]">
               {/* Header Row */}
               <div className="flex border-b border-black/[0.07] bg-[#F5F5F7] text-[11px] font-semibold text-[#6E6E73]">
+                <div className="w-10 shrink-0 p-3 border-l border-black/[0.06] flex items-center justify-center">
+                  <input
+                    type="checkbox"
+                    checked={
+                      paginatedRows.length > 0 &&
+                      paginatedRows.every((r) => selectedRowIds.has(r.id))
+                    }
+                    onChange={toggleSelectAllVisible}
+                    aria-label="تحديد الكل"
+                    className="w-4 h-4 rounded accent-[#0066CC] cursor-pointer"
+                  />
+                </div>
                 <div className="w-[240px] shrink-0 p-3 border-l border-black/[0.06]">
                   النظام / العنصر
                 </div>
@@ -308,6 +422,17 @@ export function ScheduleView({
                           : 'hover:bg-black/[0.015]'
                       }`}
                     >
+                      {/* Checkbox */}
+                      <div className="w-10 shrink-0 p-2 border-l border-black/[0.05] flex items-center justify-center">
+                        <input
+                          type="checkbox"
+                          checked={selectedRowIds.has(row.id)}
+                          onChange={() => toggleSelectRow(row.id)}
+                          aria-label={`تحديد ${row.code}`}
+                          className="w-4 h-4 rounded accent-[#0066CC] cursor-pointer"
+                        />
+                      </div>
+
                       {/* Name Cell */}
                       <div className="w-[240px] shrink-0 p-2.5 border-l border-black/[0.05] flex items-center gap-1.5 min-w-0">
                         {isSys ? (
@@ -432,6 +557,156 @@ export function ScheduleView({
           </button>
         </div>
       )}
+
+      {/* Bulk Date Editor Floating Bar */}
+      {selectedRowIds.size > 0 && (
+        <div className="fixed bottom-16 lg:bottom-5 left-1/2 -translate-x-1/2 z-40 w-[94%] max-w-3xl bg-[#1D1D1F] text-white rounded-2xl shadow-2xl p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 font-bold">
+              <span className="px-2.5 py-1 rounded-full bg-[#0066CC] tabular-nums">
+                {selectedRowIds.size} محدد
+              </span>
+              <select
+                value={bulkMode}
+                onChange={(e) => setBulkMode(e.target.value as 'range' | 'spread' | 'shift')}
+                className="min-h-[34px] px-2.5 rounded-lg bg-white/10 text-white border border-white/15"
+              >
+                <option value="range" className="text-[#1D1D1F]">
+                  نطاق من وإلى
+                </option>
+                <option value="spread" className="text-[#1D1D1F]">
+                  توزيع N عنصر/يوم
+                </option>
+                <option value="shift" className="text-[#1D1D1F]">
+                  إزاحة بالأيام
+                </option>
+              </select>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSelectedRowIds(new Set())}
+              className="text-white/70 hover:text-white"
+            >
+              إلغاء
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {bulkMode === 'range' && (
+              <>
+                <input
+                  type="date"
+                  value={bulkStart}
+                  onChange={(e) => setBulkStart(e.target.value)}
+                  className="min-h-[36px] px-2.5 rounded-lg bg-white/10 text-white font-mono border border-white/15"
+                />
+                <span>←</span>
+                <input
+                  type="date"
+                  value={bulkFinish}
+                  onChange={(e) => setBulkFinish(e.target.value)}
+                  className="min-h-[36px] px-2.5 rounded-lg bg-white/10 text-white font-mono border border-white/15"
+                />
+              </>
+            )}
+
+            {bulkMode === 'spread' && (
+              <>
+                <span>من:</span>
+                <input
+                  type="date"
+                  value={bulkStart}
+                  onChange={(e) => setBulkStart(e.target.value)}
+                  className="min-h-[36px] px-2.5 rounded-lg bg-white/10 text-white font-mono border border-white/15"
+                />
+                <span>عدد باليوم:</span>
+                <input
+                  type="number"
+                  min={1}
+                  value={spreadPerDay}
+                  onChange={(e) => setSpreadPerDay(Math.max(1, Number(e.target.value)))}
+                  className="w-20 min-h-[36px] px-2.5 rounded-lg bg-white/10 text-white font-mono border border-white/15"
+                />
+              </>
+            )}
+
+            {bulkMode === 'shift' && (
+              <>
+                <span>إزاحة (أيام):</span>
+                <input
+                  type="number"
+                  value={shiftDays}
+                  onChange={(e) => setShiftDays(Number(e.target.value))}
+                  className="w-24 min-h-[36px] px-2.5 rounded-lg bg-white/10 text-white font-mono border border-white/15"
+                />
+              </>
+            )}
+
+            <button
+              type="button"
+              onClick={handleApplyBulkDates}
+              className="min-h-[36px] px-4 rounded-xl bg-[#0066CC] text-white font-bold hover:opacity-90 mr-auto"
+            >
+              تطبيق التواريخ
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Clear Dates Modal (via Portal) */}
+      <ModalPortal open={clearModalOpen} onClose={() => setClearModalOpen(false)}>
+        <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl">
+          <div className="flex items-center justify-between">
+            <h3 className="text-base font-bold text-[#1D1D1F]">مسح التواريخ المخططة</h3>
+            <button
+              type="button"
+              onClick={() => setClearModalOpen(false)}
+              className="min-h-[34px] min-w-[34px] rounded-full bg-black/[0.05] flex items-center justify-center"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <p className="text-xs text-[#6E6E73] leading-relaxed">
+            سيتم مسح تواريخ البداية والنهاية المخططة لتصبح العناصر «غير مجدول» دون المساس بحالات الفحص أو الملاحظات.
+          </p>
+          <label className="block space-y-1">
+            <span className="text-xs font-semibold text-[#6E6E73]">النطاق</span>
+            <select
+              value={clearTargetSysId}
+              onChange={(e) => setClearTargetSysId(e.target.value)}
+              className="w-full min-h-[42px] px-3 rounded-xl bg-[#F5F5F7] text-xs font-semibold"
+            >
+              <option value="__all__">المشروع بالكامل ({project.systems.length} نظام)</option>
+              {project.systems.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.code} — {s.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setClearModalOpen(false)}
+              className="min-h-[40px] px-4 rounded-xl bg-[#F5F5F7] text-xs font-semibold"
+            >
+              إلغاء
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onClearScheduleDates(
+                  clearTargetSysId === '__all__' ? undefined : clearTargetSysId
+                );
+                setClearModalOpen(false);
+              }}
+              className="min-h-[40px] px-5 rounded-xl bg-[#C81E1E] text-white text-xs font-bold"
+            >
+              تأكيد المسح
+            </button>
+          </div>
+        </div>
+      </ModalPortal>
     </div>
   );
 }
